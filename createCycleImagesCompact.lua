@@ -44,10 +44,22 @@ local centreEntities = {}
 local centreSpritePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\centre\\"  -- PLACEHOLDER: the folder those images would be in
 
 -- Diagnostic, leave off normally: draws small squares on every picture to show where things are placed.
---   red = each player tile's draw point   magenta = each enemy tile's   white = the centre tile's   blue = the feet (+ 16, 44): every figure's feet are placed here
+--   red = each player tile's draw point   magenta = each enemy tile's   white = the centre tile's   blue = the standing spot, the point + (16, 44): a player's feet, and where enemy feet are put
 --   yellow cross = the origin of each tile                cyan square = the centre of each tile if it is a 36 x 20 diamond (origin + 18, 10)
 --   (a tile's centre is also the next tile's origin, so most points show a cyan square with yellow arms)
 local drawPlacementMarkers = false
+
+-- PARTIES. Up to three players can travel together and get ONE picture between them. Groups.csv has a row per party:
+--   Group Name, Member1Name, Member2Name, Member3Name      (it starts with every player in Member1 and players are moved along as they join up)
+-- The names are looked up on the character sheet. With no Groups.csv, every player has a picture of their own, as before.
+-- The first member stands for the party where it matters (which way the party is facing, whose map is shown).
+local groupsPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\Groups.csv"
+-- Each member after the first has their two panels moved by this many pixels: the status panel (name, HP, equipment: bottom left) UP,
+-- and the inventory panel (items, likes: top right) DOWN. Member 2 is moved once, member 3 twice.
+local partyPanelStep = 24
+-- Extra UI art for a party of two or three, drawn over the usual frames: a full-size image like frames.png, one per party size.
+-- NOT MADE YET, so nothing is drawn. When it exists: partyFrames[2] = "C:\\...\\ui\\frames party 2.png"   partyFrames[3] = "C:\\...\\ui\\frames party 3.png"
+local partyFrames = {}
 
 --------------------------------------------------------------------------------------------------------------------------------
 -- Who stands where
@@ -78,7 +90,7 @@ local centreTile = {3, 3}
 
 -- The point a figure standing on a tile is placed from: the tile's origin plus this offset. A tile's centre is its origin + (18, 10), so this
 -- is the centre of the tile, 1 pixel lower. (The old slot table held exactly these points, give or take a pixel, once it had subtracted
--- the player sprite's size.) It is where a 32 x 44 player sprite's top-left goes; see placeStandingImage for everyone else.
+-- the player sprite's size.) A player sprite's top-left corner goes here; see "WHERE FIGURES STAND" for the other kinds of figure.
 -- If figures ever seem to sit off their tiles, this is the one pair of numbers to change, and it moves every figure the same way.
 local slotOffsetX, slotOffsetY = 18, 11
 local function tilePoint(row, col)
@@ -275,19 +287,47 @@ local function placeImageOnLayer(layer, imageCel, x, y)
     end
 end
 
--- The player sprites are 32 x 44, and a tile's point (tilePoint, above) is where the TOP-LEFT of a player sprite goes for the player to
--- stand on that tile. (The old slot table wrote every slot as "feet point - (16, 44)": the same thing, the other way round.) That only
--- suits sprites of that size and alignment, so a differently sized enemy, corpse or centre figure drawn the same way lands off its tile by
--- the difference. Instead every figure that stands on a tile is placed by its FEET: the bottom-centre of its image goes where a player's feet
--- go, which is the tile's point + (16, 44). A 32 x 44 player lands exactly where it always did, and a sprite of any other size stands on
--- the same spot. This assumes a sprite's feet are at the bottom-centre of its canvas; where some art's are not, nudge that kind below.
-local playerSpriteWidth, playerSpriteHeight = 32, 44
-local standingNudge = { Player = {0, 0}, Enemy = {0, 0}, Centre = {0, 0}, Corpse = {0, 0} }   -- {x, y} pixels, per kind of figure
+-- WHERE FIGURES STAND. A tile's point (see tilePoint) is where the TOP-LEFT corner of a PLAYER sprite goes: that is how the layout was
+-- worked out and checked by eye. The player sprites are 32 x 64 with their feet 20 pixels above the bottom, so a player's feet are 16 pixels
+-- across and 44 down from that corner, which makes the spot a figure's feet stand on the tile's point + (16, 44). (The old slot table wrote
+-- every slot as "feet - (16, 44)": the same thing.)
+-- Each kind of figure is placed on its OWN terms: none depends on another kind's art or size.
+--   "topLeft"  the sprite's top-left corner goes on the tile's point (players; also corpses and the centre entity, until their art is settled)
+--   "feet"     the sprite's feet go on the standing spot. Its feet are centred across its canvas and `margin` pixels above the bottom of it.
+--              Enemy art is a 48 x 48 canvas with the feet 8 to 12 pixels from the bottom, so `margin` is 10, the middle of that.
+-- `nudge` is {x, y} in pixels, to shift a whole kind of figure if its art needs it (a negative y lifts it).
+local standingPointX, standingPointY = 16, 44
+local placement = {
+    Player = { mode = "topLeft", nudge = {0, 0} },
+    Enemy  = { mode = "feet", margin = 10, nudge = {0, 0} },
+    Corpse = { mode = "topLeft", nudge = {0, 0} },
+    Centre = { mode = "topLeft", nudge = {0, 0} },
+}
+local sizesSeen = {}                  -- for the summary at the end: kind -> "width x height" -> true
+
 local function placeStandingImage(layer, imageCel, pointX, pointY, kind)
-    local nudge = standingNudge[kind] or {0, 0}
-    local feetX = pointX + math.floor(playerSpriteWidth / 2)
-    local feetY = pointY + playerSpriteHeight
-    placeImageOnLayer(layer, imageCel, feetX - math.floor(imageCel.width / 2) + nudge[1], feetY - imageCel.height + nudge[2])
+    local rule = placement[kind] or placement.Player
+    local x, y = pointX, pointY
+    if rule.mode == "feet" then
+        x = pointX + standingPointX - math.floor(imageCel.width / 2)
+        y = pointY + standingPointY - (imageCel.height - (rule.margin or 0))
+    end
+    sizesSeen[kind] = sizesSeen[kind] or {}
+    sizesSeen[kind][imageCel.width .. " x " .. imageCel.height] = true
+    placeImageOnLayer(layer, imageCel, x + rule.nudge[1], y + rule.nudge[2])
+end
+
+-- So that what the script drew can be checked against the art, the sizes it saw are printed once, at the end of a run.
+local function printPlacementSummary()
+    local parts = {}
+    for _, kind in ipairs({ "Player", "Enemy", "Corpse", "Centre" }) do
+        local sizes = {}
+        for size in pairs(sizesSeen[kind] or {}) do sizes[#sizes + 1] = size end
+        table.sort(sizes)
+        local label = ({ Player = "players", Enemy = "enemies", Corpse = "corpses", Centre = "centre entity" })[kind]
+        if #sizes > 0 then parts[#parts + 1] = label .. " " .. table.concat(sizes, " / ") end
+    end
+    if #parts > 0 then print("Figure sizes seen: " .. table.concat(parts, ", ") .. ".") end
 end
 
 -- Function to determine the direction a player travelled, from previous and current location.
@@ -448,22 +488,26 @@ end
 -- Status effects are drawn as 3x3 sprites in their own slots on the UI. Not implemented yet.
 -- Plan: for each "Status ..." column in the character row (Status Blind, Status Burned, ...), if it is TRUE draw that status's
 -- sprite in its slot, and if it is FALSE draw nothing.
-local function drawStatusSprites(uiLayer, playerRow)
-    -- TODO
+local function drawStatusSprites(uiLayer, playerRow, statusDY)
+    -- TODO. (statusDY is how far this player's status panel has been moved up in a party: 0, or a negative number.)
 end
 
 -- Function to draw player name, HP and bonuses to the UI layer
-local function addPlayerDetails(uiLayer, playerName, currentHP, maxHP, attackBonus, defenceBonus, speedBonus)
+-- statusDY and inventoryDY move this player's status panel (name, HP, bonuses) and inventory panel (name tab) in a party; both are 0 for a single player.
+-- Only the first player's panel carries the "Inventory" title.
+local function addPlayerDetails(uiLayer, playerName, currentHP, maxHP, attackBonus, defenceBonus, speedBonus, statusDY, inventoryDY, withInventoryLabel)
+    statusDY = statusDY or 0
+    inventoryDY = inventoryDY or 0
 
     -- Inventory label
-    drawTextOnLayer(uiLayer, "Inventory", 424, 10, "centre")
+    if withInventoryLabel ~= false then drawTextOnLayer(uiLayer, "Inventory", 424, 10, "centre") end
 
     -- Add player name
-    drawTextOnLayer(uiLayer, truncateString(playerName, 12), 9, 179, "left")  -- Player status tab, 12 char max
-    drawTextOnLayer(uiLayer, truncateString(playerName, 14), 380, 23, "left") -- Player inventory tab, 14 char max
+    drawTextOnLayer(uiLayer, truncateString(playerName, 12), 9, 179 + statusDY, "left")  -- Player status tab, 12 char max
+    drawTextOnLayer(uiLayer, truncateString(playerName, 14), 380, 23 + inventoryDY, "left") -- Player inventory tab, 14 char max
 
     -- Add HP
-    drawTextOnLayer(uiLayer, currentHP .. "/" .. maxHP, 108, 185, "centre")
+    drawTextOnLayer(uiLayer, currentHP .. "/" .. maxHP, 108, 185 + statusDY, "centre")
 
     -- Add HP current
     --drawTextOnLayer(uiLayer, currentHP, 105, 185, "right")
@@ -473,17 +517,17 @@ local function addPlayerDetails(uiLayer, playerName, currentHP, maxHP, attackBon
 
     -- Add attack bonus
     if tonumber(attackBonus) ~= 0 then
-        drawTextOnLayer(uiLayer, attackBonus, 32, 191, "right")
+        drawTextOnLayer(uiLayer, attackBonus, 32, 191 + statusDY, "right")
     end
 
     -- Add defence bonus
     if tonumber(defenceBonus) ~= 0 then
-        drawTextOnLayer(uiLayer, defenceBonus, 57, 191, "right")
+        drawTextOnLayer(uiLayer, defenceBonus, 57, 191 + statusDY, "right")
     end
 
     -- Add speed bonus
     if tonumber(speedBonus) ~= 0 then
-        drawTextOnLayer(uiLayer, speedBonus, 82, 191, "right")
+        drawTextOnLayer(uiLayer, speedBonus, 82, 191 + statusDY, "right")
     end
 
 
@@ -767,7 +811,7 @@ local function drawPlacementMarkerLayer(newSprite, parentGroup)
         for _, tile in ipairs(playerTiles[direction]) do
             local x, y = tilePoint(tile[1], tile[2])
             square(x, y, 255, 0, 0)                                                  -- red: a player tile's draw point
-            square(x + 16, y + 44, 0, 128, 255)                                      -- blue: the feet: everyone's feet are placed here
+            square(x + standingPointX, y + standingPointY, 0, 128, 255)                              -- blue: the standing spot (the point + 16, 44): where a player's feet are, and where enemy feet are put
         end
     end
     local x, y = tilePoint(centreTile[1], centreTile[2]); square(x, y, 255, 255, 255)  -- white: the centre tile's draw point
@@ -951,7 +995,295 @@ local function drawCorpses(newSprite, parentGroup, location, taken)
 end
 
 -- Iterate over the players and generate images based on their current location
-for _, playerRow in ipairs(playerRows) do
+-- Who is in which party. Groups.csv is optional: with none, every player is a party of one. Problems with it never leave anyone without a
+-- picture: a name that is not a living player (or matches two) is left out, a player already in an earlier row stays there, members at
+-- different locations are not a party, and players the file leaves out get their own picture. What was done is printed.
+local function normName(text)
+    local t = tostring(text or "")
+    t = t:gsub("^%s+", ""); t = t:gsub("%s+$", ""); t = t:gsub("%s+", " ")
+    return t:lower()
+end
+local function trimmed(text) local t = tostring(text or ""); t = t:gsub("^%s+", ""); t = t:gsub("%s+$", ""); return t end
+
+-- Reads Groups.csv into records keyed by column name. Returns nil when there is no such file (which is fine: no parties). A file copied straight
+-- out of a spreadsheet can be tab-separated instead of comma-separated; both are read.
+local function readGroups()
+    local file = io.open(groupsPath, "r")
+    if not file then return nil end
+    local text = file:read("*a")
+    file:close()
+    text = text:gsub("^\239\187\191", "")
+    local firstLine = text:match("^[^\r\n]*") or ""
+    local rows
+    if firstLine:find("\t", 1, true) and not firstLine:find(",", 1, true) then
+        rows = {}
+        for line in text:gmatch("[^\r\n]+") do
+            local cells = {}
+            for cell in (line .. "\t"):gmatch("([^\t]*)\t") do cells[#cells + 1] = cell end
+            rows[#rows + 1] = cells
+        end
+    else
+        rows = parseCSV(text)
+    end
+    local header = table.remove(rows, 1)
+    if not header then return nil end
+    for i, name in ipairs(header) do header[i] = trimmed(name) end
+    local records = {}
+    for _, row in ipairs(rows) do
+        local record = {}
+        for i, name in ipairs(header) do record[name] = row[i] or "" end
+        records[#records + 1] = record
+    end
+    return records, nil, header
+end
+
+local function buildParties(playerRows)
+    local parties, claimed, notices = {}, {}, {}
+    local records, _, header = readGroups()
+    local byName, ambiguous, defeatedNames = {}, {}, {}
+    for _, row in ipairs(playerRows) do
+        local key = normName(row["Name"])
+        if byName[key] then ambiguous[key] = true else byName[key] = row end
+    end
+    for _, row in ipairs(playerData) do
+        if not isEnemy(row) and isDefeated(row) then defeatedNames[normName(row["Name"])] = true end
+    end
+    local memberKeys, nameKey = {}, nil
+    if records then
+        for _, h in ipairs(header) do
+            local lower = h:lower()
+            local n = lower:match("^member%s*(%d+)")
+            if n then memberKeys[tonumber(n)] = h end
+            if (lower:gsub("%s+", "")) == "groupname" then nameKey = h end
+        end
+        if not memberKeys[1] then
+            print("Groups.csv has no \"Member1Name\" column, so it is not used. Its columns: " .. table.concat(header, ", "))
+            records = nil
+        end
+    end
+    for _, record in ipairs(records or {}) do
+        local names, named = {}, 0
+        for k = 1, 3 do
+            names[k] = memberKeys[k] and trimmed(record[memberKeys[k]]) or ""
+            if names[k] ~= "" then named = named + 1 end
+        end
+        if named > 0 then
+            local groupName = nameKey and trimmed(record[nameKey]) or ""
+            local label = groupName ~= "" and groupName or names[1] ~= "" and names[1] or "(a blank row)"
+            local resolved = {}
+            for k = 1, 3 do
+                local raw = names[k]
+                if raw ~= "" then
+                    local key = normName(raw)
+                    local row = byName[key]
+                    local already = false
+                    for _, r in ipairs(resolved) do if r == row then already = true end end
+                    if ambiguous[key] then
+                        notices[#notices + 1] = "Group \"" .. label .. "\": \"" .. raw .. "\" matches more than one player on the sheet, so they are left out."
+                    elseif not row then
+                        if not defeatedNames[key] then
+                            notices[#notices + 1] = "Group \"" .. label .. "\": \"" .. raw .. "\" is not a player on the sheet, so they are left out."
+                        elseif named > 1 then
+                            notices[#notices + 1] = "Group \"" .. label .. "\": \"" .. raw .. "\" is defeated, so is not in the party."
+                        end
+                    elseif claimed[row] then
+                        notices[#notices + 1] = "Group \"" .. label .. "\": \"" .. raw .. "\" is already in an earlier group, so they stay there."
+                    elseif already then
+                        notices[#notices + 1] = "Group \"" .. label .. "\" lists \"" .. raw .. "\" twice."
+                    else
+                        resolved[#resolved + 1] = row
+                    end
+                end
+            end
+            local together = true
+            for _, row in ipairs(resolved) do
+                if row["Current location"] ~= resolved[1]["Current location"] then together = false end
+            end
+            if #resolved > 0 and not together then
+                local where = {}
+                for _, row in ipairs(resolved) do where[#where + 1] = rtrim(row["Name"]) .. " at " .. row["Current location"] end
+                notices[#notices + 1] = "Group \"" .. label .. "\": its members are at different locations (" .. table.concat(where, ", ") .. "), so they get their own pictures."
+            elseif #resolved > 0 then
+                for _, row in ipairs(resolved) do claimed[row] = true end
+                local leaderName = rtrim(resolved[1]["Name"])
+                local partyName = groupName ~= "" and groupName or leaderName
+                -- a name that is not the leader's own becomes part of a file name, so anything Windows does not allow in one is replaced
+                local fileName = partyName
+                if partyName ~= leaderName then fileName = partyName:gsub('[\\/:*?"<>|]', "-") end
+                parties[#parties + 1] = { name = partyName, fileName = fileName, members = resolved }
+            end
+        end
+    end
+    local left = {}
+    for _, row in ipairs(playerRows) do
+        if not claimed[row] then
+            left[#left + 1] = rtrim(row["Name"])
+            parties[#parties + 1] = { name = rtrim(row["Name"]), fileName = rtrim(row["Name"]), members = { row } }
+        end
+    end
+    if records and #left > 0 then
+        notices[#notices + 1] = "These players are not in Groups.csv, so each has their own picture: " .. table.concat(left, ", ") .. "."
+    end
+    for _, note in ipairs(notices) do print("Groups.csv: " .. note) end
+    local groupCount = 0
+    for _, party in ipairs(parties) do if #party.members > 1 then groupCount = groupCount + 1 end end
+    if groupCount > 0 or #notices > 0 then
+        print("Pictures: " .. #parties .. " (" .. groupCount .. " for a group of more than one player).")
+    end
+    return parties
+end
+
+-- Draws one party member's two panels. The first member's are where they have always been; each later member's are moved by partyPanelStep:
+-- the status panel (bottom left: HP bar, name and numbers, equipment) UP, the inventory panel (top right: items, likes) DOWN.
+-- Layers of members after the first carry " (2)" or " (3)" in their names.
+local function drawMemberPanels(newSprite, parentGroup, uiLayer, playerRow, memberIndex)
+    local playerName = rtrim(playerRow["Name"])
+    local currentHP = playerRow["Current HP"]
+    local maxHP = playerRow["Max HP"]
+    local attackBonus = playerRow["Attack Bonus"]
+    local defenceBonus = playerRow["Defence Bonus"]
+    local speedBonus = playerRow["Speed Bonus"]
+    local currentLikes = playerRow["Likes"]
+    local statusDY = -partyPanelStep * (memberIndex - 1)
+    local inventoryDY = partyPanelStep * (memberIndex - 1)
+    local suffix = memberIndex > 1 and (" (" .. memberIndex .. ")") or ""
+
+    -- HP
+    local hpImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\hitpoint.png"
+
+    -- Base HP is 10, and segments are 10% of the bar
+    -- However because max HP can be increased, let's calculate currentHP/maxHP as a percentage
+    local tenthHP = round((currentHP/maxHP) * 10)
+
+    -- For as many times as the player has HP, draw an HP segment and move forward
+    for hpIterator = 1, tenthHP do
+        local hpLayer = newSprite:newLayer()  -- Create a new layer for each HP segment
+        hpLayer.name = "HP_" .. hpIterator .. suffix   -- Give each layer a unique name
+
+        local drawPos = 91 + (4 * (hpIterator - 1))  -- Adjust position
+        local hpImage, hpImageCel = loadImage(hpImagePath)  -- Reload the image each time
+        local hpCel = newSprite:newCel(hpLayer, 1, hpImageCel, Point(drawPos, 182 + statusDY))  -- Place Cel
+
+        hpImage:close()  -- Free the image after it's used
+    end
+
+    -- Equipment
+    -- Weapon: 29, 203
+    local weaponLayer = newSprite:newLayer()
+    weaponLayer.name = "Weapon" .. suffix
+    weaponLayer.parent = parentGroup
+    local weaponImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Equipped weapon"] .. ".png"
+    local weaponImage, weaponImageCel = loadImage(weaponImagePath)
+    local weaponCel = newSprite:newCel(weaponLayer, 1, weaponImageCel, Point(29, 202 + statusDY))
+    weaponImage:close()
+
+    -- Armour: 59, 203
+    local armourLayer = newSprite:newLayer()
+    armourLayer.name = "Armour" .. suffix
+    armourLayer.parent = parentGroup
+    local armourImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Equipped armour"] .. ".png"
+    local armourImage, armourImageCel = loadImage(armourImagePath)
+    local armourCel = newSprite:newCel(armourLayer, 1, armourImageCel, Point(58, 202 + statusDY))
+    armourImage:close()
+
+    -- Trinket: 88, 203
+    local trinketLayer = newSprite:newLayer()
+    trinketLayer.name = "Trinket" .. suffix
+    trinketLayer.parent = parentGroup
+    local trinketImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Equipped trinket"] .. ".png"
+    local trinketImage, trinketImageCel = loadImage(trinketImagePath)
+    local trinketCel = newSprite:newCel(trinketLayer, 1, trinketImageCel, Point(87, 202 + statusDY))
+    trinketImage:close()
+
+    -- Items
+    -- Slot 1: 385, 35
+    local item1Layer = newSprite:newLayer()
+    item1Layer.name = "Item 1" .. suffix
+    item1Layer.parent = parentGroup
+    local item1ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 1"] .. ".png"
+    local item1Image, item1ImageCel = loadImage(item1ImagePath)
+    local item1Cel = newSprite:newCel(item1Layer, 1, item1ImageCel, Point(385, 35 + inventoryDY))
+    item1Image:close()
+
+    -- Slot 2: 412, 35
+    local item2Layer = newSprite:newLayer()
+    item2Layer.name = "Item 2" .. suffix
+    item2Layer.parent = parentGroup
+    local item2ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 2"] .. ".png"
+    local item2Image, item2ImageCel = loadImage(item2ImagePath)
+    local item2Cel = newSprite:newCel(item2Layer, 1, item2ImageCel, Point(412, 35 + inventoryDY))
+    item2Image:close()
+
+    -- Slot 3: 439, 35
+    local item3Layer = newSprite:newLayer()
+    item3Layer.name = "Item 3" .. suffix
+    item3Layer.parent = parentGroup
+    local item3ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 3"] .. ".png"
+    local item3Image, item3ImageCel = loadImage(item3ImagePath)
+    local item3Cel = newSprite:newCel(item3Layer, 1, item3ImageCel, Point(439, 35 + inventoryDY))
+    item3Image:close()
+
+    -- Slot 4: 385, 63
+    local item4Layer = newSprite:newLayer()
+    item4Layer.name = "Item 4" .. suffix
+    item4Layer.parent = parentGroup
+    local item4ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 4"] .. ".png"
+    local item4Image, item4ImageCel = loadImage(item4ImagePath)
+    local item4Cel = newSprite:newCel(item4Layer, 1, item4ImageCel, Point(385, 62 + inventoryDY))
+    item4Image:close()
+
+    -- Slot 5: 412, 63
+    local item5Layer = newSprite:newLayer()
+    item5Layer.name = "Item 5" .. suffix
+    item5Layer.parent = parentGroup
+    local item5ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 5"] .. ".png"
+    local item5Image, item5ImageCel = loadImage(item5ImagePath)
+    local item5Cel = newSprite:newCel(item5Layer, 1, item5ImageCel, Point(412, 62 + inventoryDY))
+    item5Image:close()
+
+    -- Slot 6: 439, 63
+    local item6Layer = newSprite:newLayer()
+    item6Layer.name = "Item 6" .. suffix
+    item6Layer.parent = parentGroup
+    local item6ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 6"] .. ".png"
+    local item6Image, item6ImageCel = loadImage(item6ImagePath)
+    local item6Cel = newSprite:newCel(item6Layer, 1, item6ImageCel, Point(439, 62 + inventoryDY))
+    item6Image:close()
+
+    -- Likes: 460, 81
+    local likesLayerIcon = newSprite:newLayer()
+    likesLayerIcon.name = "Likes icon" .. suffix
+    likesLayerIcon.stackIndex = #newSprite.layers + 1 -- Puts it on the highest layer
+
+    local likesImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\likes.png"
+    local likesImage, likesImageCel = loadImage(likesImagePath)
+    
+    local likesIconCel = newSprite:newCel(likesLayerIcon, 1, likesImageCel, Point(460, 81 + inventoryDY)) -- For the image
+
+    local likesLayerCount = newSprite:newLayer()
+    likesLayerCount.name = "Like count" .. suffix
+    likesLayerIcon.stackIndex = #newSprite.layers + 1 -- Puts it on the highest layer
+
+    local likesCountCel = newSprite:newCel(likesLayerCount, 1) -- For the text
+
+    -- Add Likes separately to draw on top of items
+    app.activeLayer = likesLayerCount
+    local textCel = newSprite:newCel(likesLayerCount, 1)
+    drawTextOnLayer(likesLayerCount, currentLikes, 457, 85 + inventoryDY, "right")
+    
+    likesImage:close()
+
+    -- Add player name, HP and bonuses to UI layer
+    addPlayerDetails(uiLayer, playerName, currentHP, maxHP, attackBonus, defenceBonus, speedBonus, statusDY, inventoryDY, memberIndex == 1)
+
+    -- Status effects (not drawn yet, see drawStatusSprites)
+    drawStatusSprites(uiLayer, playerRow, statusDY)
+end
+
+local parties = buildParties(playerRows)
+
+for _, party in ipairs(parties) do
+    local playerRow = party.members[1]
     local playerName = rtrim(playerRow["Name"])
     local currentLocation = playerRow["Current location"]
     local previousLocation = playerRow["Previous location"]
@@ -1051,136 +1383,23 @@ for _, playerRow in ipairs(playerRows) do
     local uiCel = newSprite:newCel(uiLayer, 1, uiImageCel, Point(0, 0))
     uiImage:close()
 
-    -- HP
-    local hpImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\hitpoint.png"
-
-    -- Base HP is 10, and segments are 10% of the bar
-    -- However because max HP can be increased, let's calculate currentHP/maxHP as a percentage
-    local tenthHP = round((currentHP/maxHP) * 10)
-
-    -- For as many times as the player has HP, draw an HP segment and move forward
-    for hpIterator = 1, tenthHP do
-        local hpLayer = newSprite:newLayer()  -- Create a new layer for each HP segment
-        hpLayer.name = "HP_" .. hpIterator   -- Give each layer a unique name
-
-        local drawPos = 91 + (4 * (hpIterator - 1))  -- Adjust position
-        local hpImage, hpImageCel = loadImage(hpImagePath)  -- Reload the image each time
-        local hpCel = newSprite:newCel(hpLayer, 1, hpImageCel, Point(drawPos, 182))  -- Place Cel
-
-        hpImage:close()  -- Free the image after it's used
+    -- Extra frame art for a party (not made yet: partyFrames is empty, so nothing is drawn)
+    local extraFramesPath = partyFrames[#party.members]
+    if extraFramesPath then
+        if app.fs.isFile(extraFramesPath) then
+            local partyImage, partyImageCel = loadImage(extraFramesPath)
+            local partyLayer = createNamedLayer(newSprite, parentGroup, "Party frames")
+            newSprite:newCel(partyLayer, 1, partyImageCel, Point(0, 0))
+            partyImage:close()
+        else
+            reportOnce("Party frame art not found, so it is left out: " .. extraFramesPath)
+        end
     end
 
-    -- Equipment
-    -- Weapon: 29, 203
-    local weaponLayer = newSprite:newLayer()
-    weaponLayer.name = "Weapon"
-    weaponLayer.parent = parentGroup
-    local weaponImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Equipped weapon"] .. ".png"
-    local weaponImage, weaponImageCel = loadImage(weaponImagePath)
-    local weaponCel = newSprite:newCel(weaponLayer, 1, weaponImageCel, Point(29, 202))
-    weaponImage:close()
-
-    -- Armour: 59, 203
-    local armourLayer = newSprite:newLayer()
-    armourLayer.name = "Armour"
-    armourLayer.parent = parentGroup
-    local armourImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Equipped armour"] .. ".png"
-    local armourImage, armourImageCel = loadImage(armourImagePath)
-    local armourCel = newSprite:newCel(armourLayer, 1, armourImageCel, Point(58, 202))
-    armourImage:close()
-
-    -- Trinket: 88, 203
-    local trinketLayer = newSprite:newLayer()
-    trinketLayer.name = "Trinket"
-    trinketLayer.parent = parentGroup
-    local trinketImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Equipped trinket"] .. ".png"
-    local trinketImage, trinketImageCel = loadImage(trinketImagePath)
-    local trinketCel = newSprite:newCel(trinketLayer, 1, trinketImageCel, Point(87, 202))
-    trinketImage:close()
-
-    -- Items
-    -- Slot 1: 385, 35
-    local item1Layer = newSprite:newLayer()
-    item1Layer.name = "Item 1"
-    item1Layer.parent = parentGroup
-    local item1ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 1"] .. ".png"
-    local item1Image, item1ImageCel = loadImage(item1ImagePath)
-    local item1Cel = newSprite:newCel(item1Layer, 1, item1ImageCel, Point(385, 35))
-    item1Image:close()
-
-    -- Slot 2: 412, 35
-    local item2Layer = newSprite:newLayer()
-    item2Layer.name = "Item 2"
-    item2Layer.parent = parentGroup
-    local item2ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 2"] .. ".png"
-    local item2Image, item2ImageCel = loadImage(item2ImagePath)
-    local item2Cel = newSprite:newCel(item2Layer, 1, item2ImageCel, Point(412, 35))
-    item2Image:close()
-
-    -- Slot 3: 439, 35
-    local item3Layer = newSprite:newLayer()
-    item3Layer.name = "Item 3"
-    item3Layer.parent = parentGroup
-    local item3ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 3"] .. ".png"
-    local item3Image, item3ImageCel = loadImage(item3ImagePath)
-    local item3Cel = newSprite:newCel(item3Layer, 1, item3ImageCel, Point(439, 35))
-    item3Image:close()
-
-    -- Slot 4: 385, 63
-    local item4Layer = newSprite:newLayer()
-    item4Layer.name = "Item 4"
-    item4Layer.parent = parentGroup
-    local item4ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 4"] .. ".png"
-    local item4Image, item4ImageCel = loadImage(item4ImagePath)
-    local item4Cel = newSprite:newCel(item4Layer, 1, item4ImageCel, Point(385, 62))
-    item4Image:close()
-
-    -- Slot 5: 412, 63
-    local item5Layer = newSprite:newLayer()
-    item5Layer.name = "Item 5"
-    item5Layer.parent = parentGroup
-    local item5ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 5"] .. ".png"
-    local item5Image, item5ImageCel = loadImage(item5ImagePath)
-    local item5Cel = newSprite:newCel(item5Layer, 1, item5ImageCel, Point(412, 62))
-    item5Image:close()
-
-    -- Slot 6: 439, 63
-    local item6Layer = newSprite:newLayer()
-    item6Layer.name = "Item 6"
-    item6Layer.parent = parentGroup
-    local item6ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 6"] .. ".png"
-    local item6Image, item6ImageCel = loadImage(item6ImagePath)
-    local item6Cel = newSprite:newCel(item6Layer, 1, item6ImageCel, Point(439, 62))
-    item6Image:close()
-
-    -- Likes: 460, 81
-    local likesLayerIcon = newSprite:newLayer()
-    likesLayerIcon.name = "Likes icon"
-    likesLayerIcon.stackIndex = #newSprite.layers + 1 -- Puts it on the highest layer
-
-    local likesImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\likes.png"
-    local likesImage, likesImageCel = loadImage(likesImagePath)
-    
-    local likesIconCel = newSprite:newCel(likesLayerIcon, 1, likesImageCel, Point(460, 81)) -- For the image
-
-    local likesLayerCount = newSprite:newLayer()
-    likesLayerCount.name = "Like count"
-    likesLayerIcon.stackIndex = #newSprite.layers + 1 -- Puts it on the highest layer
-
-    local likesCountCel = newSprite:newCel(likesLayerCount, 1) -- For the text
-
-    -- Add Likes separately to draw on top of items
-    app.activeLayer = likesLayerCount
-    local textCel = newSprite:newCel(likesLayerCount, 1)
-    drawTextOnLayer(likesLayerCount, currentLikes, 457, 85, "right")
-    
-    likesImage:close()
-
-    -- Add player name, HP and bonuses to UI layer
-    addPlayerDetails(uiLayer, playerName, currentHP, maxHP, attackBonus, defenceBonus, speedBonus)
-
-    -- Status effects (not drawn yet, see drawStatusSprites)
-    drawStatusSprites(uiLayer, playerRow)
+    -- Each member's panels
+    for memberIndex, member in ipairs(party.members) do
+        drawMemberPanels(newSprite, parentGroup, uiLayer, member, memberIndex)
+    end
 
     -- Cycle number
     drawTextOnLayer(uiLayer, "Cycle " .. currentCycle, 222, 9, "centre")
@@ -1216,9 +1435,6 @@ for _, playerRow in ipairs(playerRows) do
     minimapLayer.name = "Minimap"
     minimapLayer.stackIndex = #newSprite.layers + 1  -- Topmost layer
 
-    -- File path for player map
-    local playerMapPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\player maps\\" .. playerName .. ".csv"
-
     -- Load minimap icons
     local exploredImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\node explored.png"
     local currentImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\node current.png"
@@ -1238,24 +1454,42 @@ for _, playerRow in ipairs(playerRows) do
         {8, 22},  {12, 24}, {16, 26}, {20, 28}, {24, 30}, {28, 32}, {32, 34}, {36, 36},
     }
 
-    -- Read CSV and draw each explored node on its own layer
-    local file = io.open(playerMapPath, "r")
-    if file then
-        local mapRows = parseCSV(file:read("*a"))
-        file:close()
-        for row, cells in ipairs(mapRows) do
-            for col, cell in ipairs(cells) do
-                local posIndex = ((row - 1) * 8) + col  -- Map cell to correct coordinates
-                local x, y = table.unpack(coords[posIndex])
-
-                if cell == "explored" then
+    -- Every member's map is read, and a node is drawn as explored if ANY of them has explored it (players who join up share what they have
+    -- found), once, on its own layer, row by row. For a single player this is just their own map, as it always was.
+    local exploredNodes = {}
+    local lastRow, lastCol = 0, 0
+    for _, member in ipairs(party.members) do
+        local memberMapPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\player maps\\" .. rtrim(member["Name"]) .. ".csv"
+        local file = io.open(memberMapPath, "r")
+        if file then
+            local mapRows = parseCSV(file:read("*a"))
+            file:close()
+            for row, cells in ipairs(mapRows) do
+                for col, cell in ipairs(cells) do
+                    if cell == "explored" then
+                        exploredNodes[row] = exploredNodes[row] or {}
+                        exploredNodes[row][col] = true
+                        if row > lastRow then lastRow = row end
+                        if col > lastCol then lastCol = col end
+                    end
+                end
+            end
+        end
+    end
+    for row = 1, lastRow do
+        for col = 1, lastCol do
+            if exploredNodes[row] and exploredNodes[row][col] then
+                local node = coords[((row - 1) * 8) + col]  -- Map cell to correct coordinates
+                if node then
                     -- Create a new layer for each explored node
                     local exploredLayer = newSprite:newLayer()
                     exploredLayer.name = "Explored " .. row .. col
                     exploredLayer.stackIndex = #newSprite.layers + 1  -- Put it on the topmost layer
 
                     -- Create a cel for the explored node on the new layer
-                    newSprite:newCel(exploredLayer, 1, exploredImageCel, Point(x, y))
+                    newSprite:newCel(exploredLayer, 1, exploredImageCel, Point(node[1], node[2]))
+                else
+                    reportOnce("A map has an explored node outside the 8 x 8 grid (row " .. row .. ", column " .. col .. "), so it is not drawn")
                 end
             end
         end
@@ -1301,7 +1535,7 @@ for _, playerRow in ipairs(playerRows) do
     -------------------------------------------------------------------------------------------------------------------------------
 
     -- Save the new sprite as a .ase file
-    local outputFilename = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\cycle images\\" .. playerName .. " " .. currentLocation .. ".ase"
+    local outputFilename = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\cycle images\\" .. party.fileName .. " " .. currentLocation .. ".ase"
     if drawPlacementMarkers then
         drawPlacementMarkerLayer(newSprite, parentGroup)
     end
@@ -1315,3 +1549,5 @@ for _, playerRow in ipairs(playerRows) do
 
     app.refresh()
 end
+
+printPlacementSummary()
