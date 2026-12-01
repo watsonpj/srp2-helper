@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-10-14e'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-10-14f'; // srp2-build-stamp
 /* ============================================================
    SRP2 Cycle Messages — generates the pre-cycle status message
    each player would receive, in BBCode, ready to paste.
@@ -566,8 +566,15 @@ function lookupWinCondition(player, notes) {
   return found;
 }
 
-function buildCycleMessage(player, notes) {
+// `opts` is only used for a party (see buildPartyMessage): { party: [the party's rows], part: 'shared' | 'personal' }. With no opts the whole message
+// for one player is built, exactly as it always was. 'shared' is everything about the place (the cycle, where you are, region, point of interest,
+// enemies, the other people, bodies and messages); 'personal' is what belongs to one player (their status conditions, actions, inventory and win
+// condition). Everyone in a party is left out of "other people here" and does not count as "someone else" for Loot.
+function buildCycleMessage(player, notes, opts) {
   notes = notes || [];
+  const part = (opts && opts.part) || 'all';
+  const partyRows = (opts && opts.party) || [player];
+  const personalRanges = [];   // [start, end) offsets in msg of the stretches that belong to this one player
   const loc = player['Current location'];
   const prevLoc = player['Previous location'];
   const cycle = player['Cycle'] || '?';
@@ -587,12 +594,14 @@ function buildCycleMessage(player, notes) {
   if (poi && poi.description) msg += `${poi.description}\n\n`;
 
   // Status conditions, if any
+  const statusStart = msg.length;
   const statuses = getActiveStatuses(player);
   if (statuses.length) {
     msg += 'Your status conditions:\n';
     statuses.forEach(s => { msg += `  - [B]${s.name}[/B]` + (s.description ? `: ${s.description}` : '') + '\n'; });
     msg += '\n';
   }
+  personalRanges.push([statusStart, msg.length]);
 
   // Enemies present — grouped by Base Name, so multiple instances of the same
   // creature (two Thieves, say) get one combined line using the Bestiary's
@@ -622,7 +631,7 @@ function buildCycleMessage(player, notes) {
   }
 
   // Other players present
-  const othersHere = state.characters.filter(c => c !== player && !isEnemyRow(c) && c['Current location'] === loc && !isKO(c));
+  const othersHere = state.characters.filter(c => c !== player && !partyRows.includes(c) && !isEnemyRow(c) && c['Current location'] === loc && !isKO(c));
   if (othersHere.length) {
     msg += 'There are other people here:\n';
     othersHere.forEach(o => { msg += `  - ${o['Name']}\n`; });
@@ -660,6 +669,7 @@ function buildCycleMessage(player, notes) {
     msg += '[/TABLE]\n\n';
   }
 
+  const personalStart = msg.length;
   // Actions, in this order: what the player has EQUIPPED, what the setting gives them (a point of interest), what their inventory gives them
   // (only items that are not equipment: a weapon or trinket in the bag gives nothing until it is equipped), then the standard actions.
   // Whether any of them is offered is decided by the action's Trigger (see above): an attack needs an enemy or another player there, so
@@ -701,7 +711,7 @@ function buildCycleMessage(player, notes) {
       ['Manage Inventory', 'Rest', 'Post'].forEach(standard => { const row = findActionRow(standard); addAction(standard, row ? row.description : '', formatRoll(row), row); });
       // Loot needs a corpse here and nobody else alive (no other player, no enemy), so there is nothing to stop you taking your time.
       // It is not in the Actions sheet, so its wording is here; a point of interest that offers Loot already is listed instead of it.
-      const someoneElseAlive = state.characters.some(c => c !== player && c['Current location'] === loc && !isKO(c));
+      const someoneElseAlive = state.characters.some(c => c !== player && !partyRows.includes(c) && c['Current location'] === loc && !isKO(c));
       if (corpsesHere.length && !someoneElseAlive) addAction('Loot', LOOT_DESCRIPTION, '', null);
     }
     const bookmark = getBookmark(player);
@@ -731,7 +741,14 @@ function buildCycleMessage(player, notes) {
   // The player's win condition, last
   const win = lookupWinCondition(player, notes);
   if (win) msg += `\n\n[B]Your win condition: ${win.name}[/B]\n${win.description}`;
+  personalRanges.push([personalStart, msg.length]);
 
+  if (part === 'shared') {          // everything except what belongs to one player
+    let out = '', pos = 0;
+    personalRanges.forEach(([s, e]) => { out += msg.slice(pos, s); pos = e; });
+    return out + msg.slice(pos);
+  }
+  if (part === 'personal') return personalRanges.map(([s, e]) => msg.slice(s, e)).join('');
   return msg;
 }
 
@@ -754,6 +771,110 @@ function renderOutputEmpty() {
   }
 }
 
+// ---------- Parties ----------
+// Groups.csv has one row per party, up to three to a row: Group Name, Member1Name, Member2Name, Member3Name. It starts as every player in the
+// Member1 column and players are moved along into Member2 and Member3 as they join up. The names are looked up on the character sheet, which
+// still holds everything about them. Group Name falls back to the first member's name. The file is live game state, like the sheet: upload it
+// each cycle. Without one, every player is a party of one, which is exactly how things were before parties existed.
+const MAX_PARTY = 3;
+state.groups = null;          // the parsed rows of Groups.csv, or null when none has been uploaded
+function normName(s) { return String(s == null ? '' : s).trim().replace(/\s+/g, ' ').toLowerCase(); }
+
+function parseGroupsText(text) {
+  const clean = String(text).replace(/^\uFEFF/, '');
+  const firstLine = clean.split(/\r?\n/)[0] || '';
+  const tabbed = firstLine.includes('\t') && !firstLine.includes(',');       // a file copied straight out of a spreadsheet can be tab-separated
+  const rows = tabbed ? clean.split(/\r?\n/).filter(l => l.trim()).map(l => l.split('\t')) : parseCSV(clean);
+  if (!rows.length) throw new Error('it is empty');
+  const header = rows[0].map(c => String(c).trim().toLowerCase());
+  const memberCols = [];
+  header.forEach((c, i) => { const m = /^member\s*(\d+)/.exec(c); if (m) memberCols[Number(m[1]) - 1] = i; });
+  if (memberCols[0] === undefined) throw new Error('there is no "Member1Name" column. The columns it has: ' + rows[0].join(', '));
+  const nameCol = header.findIndex(c => c.replace(/\s+/g, '') === 'groupname');
+  return rows.slice(1).filter(r => r.some(c => String(c).trim())).map(r => ({
+    groupName: nameCol >= 0 ? String(r[nameCol] || '').trim() : '',
+    members: [0, 1, 2].map(k => memberCols[k] === undefined ? '' : String(r[memberCols[k]] || '').trim()),
+  }));
+}
+
+// Who is in which party. Returns { parties: [{ name, members: [rows] }], notices: [text] }. Parties from the file come first, in its order, then
+// everyone else on their own, in sheet order, so a problem in the file can never leave anyone without a message:
+//   - a name that is not a player on the sheet (or matches two) is left out;  - a defeated player is left out;  - a player already in an
+//   earlier row stays there;  - members who are at different locations are not a party, so they get their own messages.
+function buildParties() {
+  const players = state.characters.filter(c => !isEnemyRow(c));
+  const living = players.filter(c => !isKO(c));
+  const byName = new Map(), ambiguous = new Set();
+  living.forEach(c => { const k = normName(c['Name']); if (byName.has(k)) ambiguous.add(k); else byName.set(k, c); });
+  const claimed = new Set(), parties = [], notices = [];
+  (state.groups || []).forEach(row => {
+    const label = row.groupName || row.members[0] || '(a blank row)';
+    const resolved = [];
+    row.members.forEach(raw => {
+      if (!raw) return;
+      const k = normName(raw);
+      if (ambiguous.has(k)) notices.push(`Group "${label}": "${raw}" matches more than one player on the sheet, so they are left out.`);
+      else if (!byName.has(k)) {
+        const defeated = players.some(c => normName(c['Name']) === k);
+        if (!defeated) notices.push(`Group "${label}": "${raw}" is not a player on the sheet, so they are left out.`);
+        else if (row.members.filter(Boolean).length > 1) notices.push(`Group "${label}": "${raw}" is defeated, so is not in the party.`);   // (alone in their own row, a defeated player is simply expected)
+      }
+      else if (claimed.has(byName.get(k))) notices.push(`Group "${label}": "${raw}" is already in an earlier group, so they stay there.`);
+      else if (resolved.includes(byName.get(k))) notices.push(`Group "${label}" lists "${raw}" twice.`);
+      else resolved.push(byName.get(k));
+    });
+    if (!resolved.length) return;
+    if (resolved.length > 1 && !resolved.every(c => c['Current location'] === resolved[0]['Current location'])) {
+      notices.push(`Group "${label}": its members are at different locations (${resolved.map(c => c['Name'].trim() + ' at ' + c['Current location']).join(', ')}), so they get their own messages.`);
+      return;
+    }
+    resolved.forEach(c => claimed.add(c));
+    parties.push({ name: (row.groupName || resolved[0]['Name']).trim(), members: resolved });
+  });
+  const left = players.filter(c => !claimed.has(c));
+  if (state.groups && left.some(c => !isKO(c))) notices.push(`These players are not in Groups.csv, so each has their own message: ${left.filter(c => !isKO(c)).map(c => c['Name'].trim()).join(', ')}.`);
+  left.forEach(c => parties.push({ name: (c['Name'] || '').trim(), members: [c] }));
+  return { parties, notices };
+}
+
+// One message for a party: the place described once, then a header for each member with what is theirs (status, actions, inventory, win condition).
+// The first-listed member stands for the party where it matters (whether they have moved). A party of one is just that player's usual message.
+function buildPartyMessage(party, notes) {
+  if (party.members.length === 1) return buildCycleMessage(party.members[0], notes);
+  const shared = buildCycleMessage(party.members[0], [], { part: 'shared', party: party.members });
+  const blocks = party.members.map(m => {
+    const own = [];
+    const text = buildCycleMessage(m, own, { part: 'personal', party: party.members });
+    own.forEach(n => notes.push(`${m['Name'].trim()}: ${n}`));
+    return `[SIZE=4][B]${String(m['Name']).trim()}[/B][/SIZE]\n\n` + text.replace(/\s+$/, '');
+  });
+  return shared + blocks.join('\n\n\n');
+}
+
+// Groups.csv: read and kept as rows; who is in which party is worked out when the messages are made, against whatever sheet is loaded then.
+const groupsInput = document.getElementById('groups-upload');
+const groupsStatus = document.getElementById('groups-status');
+function setGroupsStatus(text, isError) { groupsStatus.textContent = text; groupsStatus.classList.toggle('error', !!isError); }
+groupsInput.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  setGroupsStatus('Reading ' + file.name + '...', false);
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const rows = parseGroupsText(reader.result);
+      state.groups = rows;
+      const sizes = rows.map(r => r.members.filter(Boolean).length);
+      setGroupsStatus('Groups: ' + rows.length + ' rows from ' + file.name + ' (' + sizes.filter(n => n > 1).length + ' with more than one player)', false);
+    } catch (err) {
+      setGroupsStatus('Could not use that Groups file: ' + err.message, true);
+    }
+  };
+  reader.onerror = () => setGroupsStatus('Could not read that Groups file', true);
+  reader.readAsText(file);
+  e.target.value = '';
+});
+
 document.getElementById('generate-btn').addEventListener('click', () => {
   const players = state.characters.filter(c => !isEnemyRow(c));
   const body = document.getElementById('output-body');
@@ -768,15 +889,23 @@ document.getElementById('generate-btn').addEventListener('click', () => {
     notice.textContent = 'No location grids are loaded, so these messages have no region description and no point of interest. Upload the locations folder to include them.';
     body.appendChild(notice);
   }
-  players.forEach(player => {
+  const { parties, notices } = buildParties();
+  if (notices.length) {         // problems with Groups.csv: shown once, never part of a message
+    const box = document.createElement('div');
+    box.className = 'card-warning'; box.id = 'groups-notice'; box.style.whiteSpace = 'pre-line';
+    box.textContent = 'Groups.csv: ' + notices.join('\n');
+    body.appendChild(box);
+  }
+  parties.forEach(party => {
+    const player = party.members[0];
     const notes = [];
-    const text = buildCycleMessage(player, notes);
+    const text = buildPartyMessage(party, notes);
     const card = document.createElement('div');
     card.className = 'player-card';
     card.innerHTML = `
       <div class="player-card-head">
-        <h3>${escapeHtml(player['Name'] || '(unnamed)')}</h3>
-        <span class="meta">${escapeHtml(player['Current location'] || '')} · Cycle ${escapeHtml(player['Cycle'] || '?')}</span>
+        <h3>${escapeHtml(party.name || '(unnamed)')}</h3>
+        <span class="meta">${escapeHtml(player['Current location'] || '')} · Cycle ${escapeHtml(player['Cycle'] || '?')}${party.members.length > 1 ? ' · ' + escapeHtml(party.members.map(m => m['Name'].trim()).join(', ')) : ''}</span>
       </div>
       <div class="player-card-body">
         <pre class="msg-preview"></pre>
