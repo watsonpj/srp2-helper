@@ -54,12 +54,21 @@ local drawPlacementMarkers = false
 -- The names are looked up on the character sheet. With no Groups.csv, every player has a picture of their own, as before.
 -- The first member stands for the party where it matters (which way the party is facing, whose map is shown).
 local groupsPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\SRP2 - Groups.csv"
--- Each member after the first has their two panels moved by this many pixels: the status panel (name, HP, equipment: bottom left) UP,
--- and the inventory panel (items, likes: top right) DOWN. Member 2 is moved once, member 3 twice.
-local partyPanelStep = 58
--- Extra UI art for a party of two or three, drawn over the usual frames: a full-size image like frames.png, one per party size.
--- NOT MADE YET, so nothing is drawn. When it exists: partyFrames[2] = "C:\\...\\ui\\frames party 2.png"   partyFrames[3] = "C:\\...\\ui\\frames party 3.png"
-local partyFrames = {}
+-- Each member after the first has their two panels moved: the status panel (name, HP, equipment: bottom left) UP by partyStatusStep,
+-- and the inventory panel (items, likes: top right) DOWN by partyInventoryStep. Member 2 is moved once, member 3 twice.
+-- (Each is the height of its extended frame less 1, so neighbouring frames share their border row: status 59 - 1, inventory 74 - 1.)
+local partyStatusStep = 58
+local partyInventoryStep = 73
+-- Extended frame art for the members after the first. Each sits over the top of the existing UI (frames.png), in the place where the first
+-- member's panel is, moved by the same step as that member's panel. A member's frames are the bottom layers of their folder, so they lie over
+-- the previous member's layers and under their own.
+local extendedFrameStatusPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\extended frame status.png"        -- 134 x 59
+local extendedFrameInventoryPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\extended frame inventory.png"  -- 98 x 74
+-- The top-left corner of each frame when it is drawn for the FIRST member's position (it is never drawn there, it is the position the steps
+-- move it from). A GUESS from the sizes: the status frame in the bottom-left corner of the 480 x 240 picture, the inventory frame in the
+-- top-right corner. If the frames land off the panel they belong to, these four numbers are what to change.
+local extendedFrameStatusOrigin = { 0, 181 }
+local extendedFrameInventoryOrigin = { 382, 12 }
 
 --------------------------------------------------------------------------------------------------------------------------------
 -- Who stands where
@@ -1133,10 +1142,11 @@ local function buildParties(playerRows)
     return parties
 end
 
--- Draws one party member's two panels. The first member's are where they have always been; each later member's are moved by partyPanelStep:
--- the status panel (bottom left: HP bar, name and numbers, equipment) UP, the inventory panel (top right: items, likes) DOWN.
--- Layers of members after the first carry " (2)" or " (3)" in their names.
-local function drawMemberPanels(newSprite, parentGroup, uiLayer, playerRow, memberIndex)
+-- Draws one party member. Every member gets a folder of their own, "Player 1: Name", holding (bottom to top) their extended frames (members
+-- after the first only), a text layer (name, HP, bonuses, likes number is on its own layer) and their HP segments, equipment, items and
+-- likes. The first member's panels are where they have always been; each later member's are moved by the steps, and their frames lie over
+-- the previous member's folder and under their own contents because their folder is created later.
+local function drawMemberPanels(newSprite, playerRow, memberIndex)
     local playerName = rtrim(playerRow["Name"])
     local currentHP = playerRow["Current HP"]
     local maxHP = playerRow["Max HP"]
@@ -1144,140 +1154,69 @@ local function drawMemberPanels(newSprite, parentGroup, uiLayer, playerRow, memb
     local defenceBonus = playerRow["Defence Bonus"]
     local speedBonus = playerRow["Speed Bonus"]
     local currentLikes = playerRow["Likes"]
-    local statusDY = -partyPanelStep * (memberIndex - 1)
-    local inventoryDY = partyPanelStep * (memberIndex - 1)
-    local suffix = memberIndex > 1 and (" (" .. memberIndex .. ")") or ""
+    local statusDY = -partyStatusStep * (memberIndex - 1)
+    local inventoryDY = partyInventoryStep * (memberIndex - 1)
 
-    -- HP
+    local memberGroup = newSprite:newGroup()
+    memberGroup.name = "Player " .. memberIndex .. ": " .. playerName
+    local function memberLayer(name)
+        local layer = newSprite:newLayer()
+        layer.name = name
+        layer.parent = memberGroup
+        return layer
+    end
+    local function placeCel(layerName, imagePath, x, y)
+        local layer = memberLayer(layerName)
+        local image, imageCel = loadImage(imagePath)
+        newSprite:newCel(layer, 1, imageCel, Point(x, y))
+        image:close()
+    end
+    local itemsPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\"
+
+    -- Extended frames (members after the first): over the UI and the previous member, under this member's own contents
+    if memberIndex > 1 then
+        local frames = {
+            { "Extended frame status", extendedFrameStatusPath, extendedFrameStatusOrigin[1], extendedFrameStatusOrigin[2] + statusDY },
+            { "Extended frame inventory", extendedFrameInventoryPath, extendedFrameInventoryOrigin[1], extendedFrameInventoryOrigin[2] + inventoryDY },
+        }
+        for _, frame in ipairs(frames) do
+            if app.fs.isFile(frame[2]) then
+                placeCel(frame[1], frame[2], frame[3], frame[4])
+            else
+                reportOnce("Extended frame art not found, so it is left out: " .. frame[2])
+            end
+        end
+    end
+
+    -- This member's own text: name, HP, bonuses (and the "Inventory" title, for the first member only)
+    local textLayer = memberLayer("Text")
+    addPlayerDetails(textLayer, playerName, currentHP, maxHP, attackBonus, defenceBonus, speedBonus, statusDY, inventoryDY, memberIndex == 1)
+    drawStatusSprites(textLayer, playerRow, statusDY)   -- (not drawn yet, see drawStatusSprites)
+
+    -- HP: segments of 10% of the bar, so a raised maximum still fills the bar
     local hpImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\hitpoint.png"
-
-    -- Base HP is 10, and segments are 10% of the bar
-    -- However because max HP can be increased, let's calculate currentHP/maxHP as a percentage
     local tenthHP = round((currentHP/maxHP) * 10)
-
-    -- For as many times as the player has HP, draw an HP segment and move forward
     for hpIterator = 1, tenthHP do
-        local hpLayer = newSprite:newLayer()  -- Create a new layer for each HP segment
-        hpLayer.name = "HP_" .. hpIterator .. suffix   -- Give each layer a unique name
-
-        local drawPos = 91 + (4 * (hpIterator - 1))  -- Adjust position
-        local hpImage, hpImageCel = loadImage(hpImagePath)  -- Reload the image each time
-        local hpCel = newSprite:newCel(hpLayer, 1, hpImageCel, Point(drawPos, 182 + statusDY))  -- Place Cel
-
-        hpImage:close()  -- Free the image after it's used
+        placeCel("HP_" .. hpIterator, hpImagePath, 91 + (4 * (hpIterator - 1)), 182 + statusDY)
     end
 
     -- Equipment
-    -- Weapon: 29, 203
-    local weaponLayer = newSprite:newLayer()
-    weaponLayer.name = "Weapon" .. suffix
-    weaponLayer.parent = parentGroup
-    local weaponImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Equipped weapon"] .. ".png"
-    local weaponImage, weaponImageCel = loadImage(weaponImagePath)
-    local weaponCel = newSprite:newCel(weaponLayer, 1, weaponImageCel, Point(29, 202 + statusDY))
-    weaponImage:close()
-
-    -- Armour: 59, 203
-    local armourLayer = newSprite:newLayer()
-    armourLayer.name = "Armour" .. suffix
-    armourLayer.parent = parentGroup
-    local armourImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Equipped armour"] .. ".png"
-    local armourImage, armourImageCel = loadImage(armourImagePath)
-    local armourCel = newSprite:newCel(armourLayer, 1, armourImageCel, Point(58, 202 + statusDY))
-    armourImage:close()
-
-    -- Trinket: 88, 203
-    local trinketLayer = newSprite:newLayer()
-    trinketLayer.name = "Trinket" .. suffix
-    trinketLayer.parent = parentGroup
-    local trinketImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Equipped trinket"] .. ".png"
-    local trinketImage, trinketImageCel = loadImage(trinketImagePath)
-    local trinketCel = newSprite:newCel(trinketLayer, 1, trinketImageCel, Point(87, 202 + statusDY))
-    trinketImage:close()
+    placeCel("Weapon", itemsPath .. playerRow["Equipped weapon"] .. ".png", 29, 202 + statusDY)
+    placeCel("Armour", itemsPath .. playerRow["Equipped armour"] .. ".png", 58, 202 + statusDY)
+    placeCel("Trinket", itemsPath .. playerRow["Equipped trinket"] .. ".png", 87, 202 + statusDY)
 
     -- Items
-    -- Slot 1: 385, 35
-    local item1Layer = newSprite:newLayer()
-    item1Layer.name = "Item 1" .. suffix
-    item1Layer.parent = parentGroup
-    local item1ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 1"] .. ".png"
-    local item1Image, item1ImageCel = loadImage(item1ImagePath)
-    local item1Cel = newSprite:newCel(item1Layer, 1, item1ImageCel, Point(385, 35 + inventoryDY))
-    item1Image:close()
+    local itemPoints = { {385, 35}, {412, 35}, {439, 35}, {385, 62}, {412, 62}, {439, 62} }
+    for slot, point in ipairs(itemPoints) do
+        placeCel("Item " .. slot, itemsPath .. playerRow["Inventory slot " .. slot] .. ".png", point[1], point[2] + inventoryDY)
+    end
 
-    -- Slot 2: 412, 35
-    local item2Layer = newSprite:newLayer()
-    item2Layer.name = "Item 2" .. suffix
-    item2Layer.parent = parentGroup
-    local item2ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 2"] .. ".png"
-    local item2Image, item2ImageCel = loadImage(item2ImagePath)
-    local item2Cel = newSprite:newCel(item2Layer, 1, item2ImageCel, Point(412, 35 + inventoryDY))
-    item2Image:close()
-
-    -- Slot 3: 439, 35
-    local item3Layer = newSprite:newLayer()
-    item3Layer.name = "Item 3" .. suffix
-    item3Layer.parent = parentGroup
-    local item3ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 3"] .. ".png"
-    local item3Image, item3ImageCel = loadImage(item3ImagePath)
-    local item3Cel = newSprite:newCel(item3Layer, 1, item3ImageCel, Point(439, 35 + inventoryDY))
-    item3Image:close()
-
-    -- Slot 4: 385, 63
-    local item4Layer = newSprite:newLayer()
-    item4Layer.name = "Item 4" .. suffix
-    item4Layer.parent = parentGroup
-    local item4ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 4"] .. ".png"
-    local item4Image, item4ImageCel = loadImage(item4ImagePath)
-    local item4Cel = newSprite:newCel(item4Layer, 1, item4ImageCel, Point(385, 62 + inventoryDY))
-    item4Image:close()
-
-    -- Slot 5: 412, 63
-    local item5Layer = newSprite:newLayer()
-    item5Layer.name = "Item 5" .. suffix
-    item5Layer.parent = parentGroup
-    local item5ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 5"] .. ".png"
-    local item5Image, item5ImageCel = loadImage(item5ImagePath)
-    local item5Cel = newSprite:newCel(item5Layer, 1, item5ImageCel, Point(412, 62 + inventoryDY))
-    item5Image:close()
-
-    -- Slot 6: 439, 63
-    local item6Layer = newSprite:newLayer()
-    item6Layer.name = "Item 6" .. suffix
-    item6Layer.parent = parentGroup
-    local item6ImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\" .. playerRow["Inventory slot 6"] .. ".png"
-    local item6Image, item6ImageCel = loadImage(item6ImagePath)
-    local item6Cel = newSprite:newCel(item6Layer, 1, item6ImageCel, Point(439, 62 + inventoryDY))
-    item6Image:close()
-
-    -- Likes: 460, 81
-    local likesLayerIcon = newSprite:newLayer()
-    likesLayerIcon.name = "Likes icon" .. suffix
-    likesLayerIcon.stackIndex = #newSprite.layers + 1 -- Puts it on the highest layer
-
-    local likesImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\likes.png"
-    local likesImage, likesImageCel = loadImage(likesImagePath)
-    
-    local likesIconCel = newSprite:newCel(likesLayerIcon, 1, likesImageCel, Point(460, 81 + inventoryDY)) -- For the image
-
-    local likesLayerCount = newSprite:newLayer()
-    likesLayerCount.name = "Like count" .. suffix
-    likesLayerIcon.stackIndex = #newSprite.layers + 1 -- Puts it on the highest layer
-
-    local likesCountCel = newSprite:newCel(likesLayerCount, 1) -- For the text
-
-    -- Add Likes separately to draw on top of items
+    -- Likes: the icon, and the number on a layer of its own above the items
+    placeCel("Likes icon", "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\likes.png", 460, 81 + inventoryDY)
+    local likesLayerCount = memberLayer("Like count")
+    newSprite:newCel(likesLayerCount, 1)
     app.activeLayer = likesLayerCount
-    local textCel = newSprite:newCel(likesLayerCount, 1)
     drawTextOnLayer(likesLayerCount, currentLikes, 457, 85 + inventoryDY, "right")
-    
-    likesImage:close()
-
-    -- Add player name, HP and bonuses to UI layer
-    addPlayerDetails(uiLayer, playerName, currentHP, maxHP, attackBonus, defenceBonus, speedBonus, statusDY, inventoryDY, memberIndex == 1)
-
-    -- Status effects (not drawn yet, see drawStatusSprites)
-    drawStatusSprites(uiLayer, playerRow, statusDY)
 end
 
 local parties = buildParties(playerRows)
@@ -1383,22 +1322,9 @@ for _, party in ipairs(parties) do
     local uiCel = newSprite:newCel(uiLayer, 1, uiImageCel, Point(0, 0))
     uiImage:close()
 
-    -- Extra frame art for a party (not made yet: partyFrames is empty, so nothing is drawn)
-    local extraFramesPath = partyFrames[#party.members]
-    if extraFramesPath then
-        if app.fs.isFile(extraFramesPath) then
-            local partyImage, partyImageCel = loadImage(extraFramesPath)
-            local partyLayer = createNamedLayer(newSprite, parentGroup, "Party frames")
-            newSprite:newCel(partyLayer, 1, partyImageCel, Point(0, 0))
-            partyImage:close()
-        else
-            reportOnce("Party frame art not found, so it is left out: " .. extraFramesPath)
-        end
-    end
-
-    -- Each member's panels
+    -- Each member: a folder of their own (see drawMemberPanels)
     for memberIndex, member in ipairs(party.members) do
-        drawMemberPanels(newSprite, parentGroup, uiLayer, member, memberIndex)
+        drawMemberPanels(newSprite, member, memberIndex)
     end
 
     -- Cycle number
