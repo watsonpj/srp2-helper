@@ -1148,6 +1148,16 @@ local function buildParties(playerRows)
     return parties
 end
 
+-- A bonus to draw: the sheet's "Applied <Stat> Bonus" when that cell has a value, otherwise the plain "<Stat> Bonus".
+-- (Applied is what the sheet works out after items and statuses; older sheets only have the plain column.)
+local function statBonus(playerRow, stat)
+    local applied = playerRow["Applied " .. stat .. " Bonus"]
+    if applied ~= nil and tonumber(applied) ~= nil then return applied end
+    local plain = playerRow[stat .. " Bonus"]
+    if plain ~= nil and tonumber(plain) ~= nil then return plain end
+    return "0"
+end
+
 -- Status icons for one player. drawIcon(name, path, x, y) draws one; statusDY is how far this player's status panel has been moved up in a
 -- party (0 or negative). A status whose column is missing from the sheet, or is not TRUE, is not drawn. An icon that does not exist is
 -- reported once and left out, so one missing image cannot stop the pictures.
@@ -1173,9 +1183,9 @@ local function drawMemberPanels(newSprite, playerRow, memberIndex)
     local playerName = rtrim(playerRow["Name"])
     local currentHP = playerRow["Current HP"]
     local maxHP = playerRow["Max HP"]
-    local attackBonus = playerRow["Attack Bonus"]
-    local defenceBonus = playerRow["Defence Bonus"]
-    local speedBonus = playerRow["Speed Bonus"]
+    local attackBonus = statBonus(playerRow, "Attack")
+    local defenceBonus = statBonus(playerRow, "Defence")
+    local speedBonus = statBonus(playerRow, "Speed")
     local currentLikes = playerRow["Likes"]
     local statusDY = -partyStatusStep * (memberIndex - 1)
     local inventoryDY = memberIndex > 1 and (partyInventoryFirstOffset + partyInventoryStep * (memberIndex - 2)) or 0
@@ -1254,9 +1264,9 @@ for _, party in ipairs(parties) do
     local previousLocation = playerRow["Previous location"]
     local currentHP = playerRow["Current HP"]
     local maxHP = playerRow["Max HP"]
-    local attackBonus = playerRow["Attack Bonus"]
-    local defenceBonus = playerRow["Defence Bonus"]
-    local speedBonus = playerRow["Speed Bonus"]
+    local attackBonus = statBonus(playerRow, "Attack")
+    local defenceBonus = statBonus(playerRow, "Defence")
+    local speedBonus = statBonus(playerRow, "Speed")
     local currentLikes = playerRow["Likes"]
     local currentCycle = playerRow["Cycle"]
     local locationCSV = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\locations\\" .. currentLocation .. ".csv"
