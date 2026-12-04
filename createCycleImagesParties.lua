@@ -84,9 +84,10 @@ local statusSpriteOrigin = { 92, 195 }
 local statusSpriteSlotWidth = 4 + 1   -- the icon's width plus a gap of 1
 
 -- Each digit of a status bonus (attack, defence, speed) is drawn on a solid black box this size, so it stays readable over the art behind it.
--- The box starts where the character does; characters are 6 pixels apart, so the boxes of one number touch and make a single black strip.
+-- The box starts statBackingOffset from where the character does; characters are 6 pixels apart, so the boxes of one number touch and make a single black strip.
 local statBackingSize = { 6, 8 }               -- width, height in pixels
 local statBackingColour = { 0, 0, 0 }          -- red, green, blue
+local statBackingOffset = { 2, 0 }             -- how far right and down from the character's own corner the box starts (2 right, 0 down)
 -- A negative number (such as a bonus of -2) is drawn with the font recoloured: each pair is { colour in the font images, colour to draw instead }.
 -- Colours are written as hex, with or without the #. Only those exact colours change; anything else in the font image stays as it is.
 local negativeNumberRecolour = {
@@ -537,7 +538,7 @@ local function drawTextOnLayer(targetLayer, text, startX, startY, align, options
                     for by = 0, statBackingSize[2] - 1 do
                         for bx = 0, statBackingSize[1] - 1 do box:putPixel(bx, by, boxColour) end
                     end
-                    placeImageOnLayer(targetLayer, box, x, y)
+                    placeImageOnLayer(targetLayer, box, x + statBackingOffset[1], y + statBackingOffset[2])
                 end
                 placeImageOnLayer(targetLayer, charImageCel, x, y)
                 charImage:close()
