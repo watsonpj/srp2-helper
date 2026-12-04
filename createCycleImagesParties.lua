@@ -83,6 +83,17 @@ local statusSpriteOrder = { "Burned", "Frozen", "Charged", "Poison", "Parasite",
 local statusSpriteOrigin = { 92, 195 }
 local statusSpriteSlotWidth = 4 + 1   -- the icon's width plus a gap of 1
 
+-- Each digit of a status bonus (attack, defence, speed) is drawn on a solid black box this size, so it stays readable over the art behind it.
+-- The box starts where the character does; characters are 6 pixels apart, so the boxes of one number touch and make a single black strip.
+local statBackingSize = { 6, 8 }               -- width, height in pixels
+local statBackingColour = { 0, 0, 0 }          -- red, green, blue
+-- A negative number (such as a bonus of -2) is drawn with the font recoloured: each pair is { colour in the font images, colour to draw instead }.
+-- Colours are written as hex, with or without the #. Only those exact colours change; anything else in the font image stays as it is.
+local negativeNumberRecolour = {
+    { "#FFFFFF", "#d95763" },
+    { "#696a6a", "#45283c" },
+}
+
 --------------------------------------------------------------------------------------------------------------------------------
 -- Who stands where
 -- Every character stands on a TILE of the 7 x 7 grid, written (row, col): row 0 is the top tile, rows run down-left and columns run
@@ -457,8 +468,47 @@ local function getTextWidth(text)
     return width
 end
 
--- Function to draw text on any layer with alignment
-local function drawTextOnLayer(targetLayer, text, startX, startY, align)
+-- Hex colour ("#d95763" or "d95763") to red, green, blue; nil if it is not six hex digits.
+local function hexToRGB(hex)
+    local digits = tostring(hex):gsub("^#", "")
+    if not digits:match("^%x%x%x%x%x%x$") then return nil end
+    return tonumber(digits:sub(1, 2), 16), tonumber(digits:sub(3, 4), 16), tonumber(digits:sub(5, 6), 16)
+end
+
+-- Recolour an image in place: every pixel whose colour is a pair's first colour becomes its second, keeping its transparency.
+-- Used on a freshly opened font image that is closed straight after being drawn, so the font files themselves are never changed.
+local function recolourImage(image, pairs_)
+    if image.colorMode ~= nil and ColorMode ~= nil and image.colorMode ~= ColorMode.RGB then return end   -- only RGB images can be matched by colour
+    local swaps = {}
+    for _, pair in ipairs(pairs_) do
+        local fr, fg, fb = hexToRGB(pair[1])
+        local tr, tg, tb = hexToRGB(pair[2])
+        if fr and tr then swaps[#swaps + 1] = { fr, fg, fb, tr, tg, tb } end
+    end
+    for y = 0, image.height - 1 do
+        for x = 0, image.width - 1 do
+            local pixel = image:getPixel(x, y)
+            local alpha = app.pixelColor.rgbaA(pixel)
+            if alpha > 0 then
+                local r, g, b = app.pixelColor.rgbaR(pixel), app.pixelColor.rgbaG(pixel), app.pixelColor.rgbaB(pixel)
+                for _, swap in ipairs(swaps) do
+                    if r == swap[1] and g == swap[2] and b == swap[3] then
+                        image:putPixel(x, y, app.pixelColor.rgba(swap[4], swap[5], swap[6], alpha))
+                        break
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- Function to draw text on any layer with alignment.
+-- options.backing: draw a solid box (statBackingSize) under every character before the character itself.
+-- A text that is a negative number ("-2") is drawn in the negativeNumberRecolour colours.
+local function drawTextOnLayer(targetLayer, text, startX, startY, align, options)
+    options = options or {}
+    local asNumber = tonumber(text)
+    local isNegative = asNumber ~= nil and asNumber < 0
 
     app.fgColor = Color { r = 255, g = 255, b = 255, a = 255 } -- White with full opacity
 
@@ -480,6 +530,15 @@ local function drawTextOnLayer(targetLayer, text, startX, startY, align)
             local charImage, charImageCel = getTextImage(char)
             if charImage and charImageCel then
 
+                if isNegative then recolourImage(charImageCel, negativeNumberRecolour) end
+                if options.backing then
+                    local box = Image(statBackingSize[1], statBackingSize[2])
+                    local boxColour = app.pixelColor.rgba(statBackingColour[1], statBackingColour[2], statBackingColour[3], 255)
+                    for by = 0, statBackingSize[2] - 1 do
+                        for bx = 0, statBackingSize[1] - 1 do box:putPixel(bx, by, boxColour) end
+                    end
+                    placeImageOnLayer(targetLayer, box, x, y)
+                end
                 placeImageOnLayer(targetLayer, charImageCel, x, y)
                 charImage:close()
                 
@@ -532,17 +591,17 @@ local function addPlayerDetails(uiLayer, playerName, currentHP, maxHP, attackBon
 
     -- Add attack bonus
     if tonumber(attackBonus) ~= 0 then
-        drawTextOnLayer(uiLayer, attackBonus, 32, 191 + statusDY, "right")
+        drawTextOnLayer(uiLayer, attackBonus, 32, 191 + statusDY, "right", { backing = true })
     end
 
     -- Add defence bonus
     if tonumber(defenceBonus) ~= 0 then
-        drawTextOnLayer(uiLayer, defenceBonus, 57, 191 + statusDY, "right")
+        drawTextOnLayer(uiLayer, defenceBonus, 57, 191 + statusDY, "right", { backing = true })
     end
 
     -- Add speed bonus
     if tonumber(speedBonus) ~= 0 then
-        drawTextOnLayer(uiLayer, speedBonus, 82, 191 + statusDY, "right")
+        drawTextOnLayer(uiLayer, speedBonus, 82, 191 + statusDY, "right", { backing = true })
     end
 
 
