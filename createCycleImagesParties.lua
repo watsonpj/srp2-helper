@@ -54,22 +54,34 @@ local drawPlacementMarkers = false
 -- The names are looked up on the character sheet. With no Groups.csv, every player has a picture of their own, as before.
 -- The first member stands for the party where it matters (which way the party is facing, whose map is shown).
 local groupsPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\SRP2 - Groups.csv"
--- Each member after the first has their two panels moved: the status panel (name, HP, equipment: bottom left) UP by partyStatusStep,
--- and the inventory panel (name, items, likes: top right) DOWN by partyInventoryStep. Member 2 is moved once, member 3 twice.
+-- Each member after the first has their two panels moved: the status panel (name, HP, equipment, status icons: bottom left) UP by
+-- partyStatusStep per member, so member 2 is moved once and member 3 twice.
+-- The inventory panel (name, items, likes: top right) goes DOWN by an amount of its own: the SECOND member is moved partyInventoryFirstOffset,
+-- and each member after that a further partyInventoryStep. (Found by testing: the first extension sits 1 higher than the step alone gives.)
 local partyStatusStep = 58
-local partyInventoryStep = 72
+local partyInventoryFirstOffset = 71
+local partyInventoryStep = 73
 -- Extended frame art for the members after the first. Each sits over the top of the existing UI (frames.png), in the place where the first
--- member's panel is, moved by its own step per member (the frame's height less 1, so neighbouring frames share a border row: status
--- 59 - 1, inventory 74 - 1). These are separate from the steps above because the contents of a panel and its frame do not step the same.
--- A member's frames are the bottom layers of their folder, so they lie over the previous member's layers and under their own.
+-- member's panel is, moved the same way but with numbers of its own (the frame's height less 1 is the step, so neighbouring frames share a
+-- border row: status 59 - 1, inventory 74 - 1). A member's frames are the bottom layers of their folder, so they lie over the previous
+-- member's layers and under their own.
 local extendedFrameStatusPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\extended frame status.png"        -- 134 x 59
 local extendedFrameInventoryPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\extended frame inventory.png"  -- 98 x 74
 local extendedFrameStatusStep = 58
+local extendedFrameInventoryFirstOffset = 72
 local extendedFrameInventoryStep = 73
--- The top-left corner of each frame at the FIRST member's position (it is never drawn there, it is the position the steps move it from).
--- Set from testing: the status frame was 8 higher and 5 to the right of the first guess, the inventory frame 9 lower and 5 to the left.
+-- The top-left corner of each frame at the FIRST member's position (it is never drawn there, it is the position the offsets move it from).
+-- Set from testing.
 local extendedFrameStatusOrigin = { 5, 173 }
 local extendedFrameInventoryOrigin = { 377, 21 }
+
+-- Status icons: small images in the UI folder named "status <Name>.png" (4 x 4), drawn on the status panel when the character sheet's
+-- "Status <Name>" column is TRUE for that player, and not drawn when it is FALSE. Every status has a slot of its own, in this order, so an
+-- icon is always in the same place. The first slot's top-left corner is for the FIRST member; it moves up with each member's status panel.
+local statusSpriteFolder = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\"
+local statusSpriteOrder = { "Burned", "Frozen", "Charged", "Poison", "Parasite", "Vampire", "Zombie", "Blind" }
+local statusSpriteOrigin = { 92, 195 }
+local statusSpriteSlotWidth = 4 + 1   -- the icon's width plus a gap of 1
 
 --------------------------------------------------------------------------------------------------------------------------------
 -- Who stands where
@@ -493,13 +505,6 @@ local function truncateString(str, maxLength)
     else
         return str  -- Return as-is if it's already short enough
     end
-end
-
--- Status effects are drawn as 3x3 sprites in their own slots on the UI. Not implemented yet.
--- Plan: for each "Status ..." column in the character row (Status Blind, Status Burned, ...), if it is TRUE draw that status's
--- sprite in its slot, and if it is FALSE draw nothing.
-local function drawStatusSprites(uiLayer, playerRow, statusDY)
-    -- TODO. (statusDY is how far this player's status panel has been moved up in a party: 0, or a negative number.)
 end
 
 -- Function to draw player name, HP and bonuses to the UI layer
@@ -1143,6 +1148,23 @@ local function buildParties(playerRows)
     return parties
 end
 
+-- Status icons for one player. drawIcon(name, path, x, y) draws one; statusDY is how far this player's status panel has been moved up in a
+-- party (0 or negative). A status whose column is missing from the sheet, or is not TRUE, is not drawn. An icon that does not exist is
+-- reported once and left out, so one missing image cannot stop the pictures.
+local function drawStatusSprites(drawIcon, playerRow, statusDY)
+    for slot, status in ipairs(statusSpriteOrder) do
+        local value = playerRow["Status " .. status]
+        if value and trimmed(value):lower() == "true" then
+            local path = statusSpriteFolder .. "status " .. status .. ".png"
+            if app.fs.isFile(path) then
+                drawIcon("Status " .. status, path, statusSpriteOrigin[1] + (slot - 1) * statusSpriteSlotWidth, statusSpriteOrigin[2] + statusDY)
+            else
+                reportOnce("Status icon not found, so it is left out: " .. path)
+            end
+        end
+    end
+end
+
 -- Draws one party member. Every member gets a folder of their own, "Player 1: Name", holding (bottom to top) their extended frames (members
 -- after the first only), a text layer (name, HP, bonuses, likes number is on its own layer) and their HP segments, equipment, items and
 -- likes. The first member's panels are where they have always been; each later member's are moved by the steps, and their frames lie over
@@ -1156,7 +1178,8 @@ local function drawMemberPanels(newSprite, playerRow, memberIndex)
     local speedBonus = playerRow["Speed Bonus"]
     local currentLikes = playerRow["Likes"]
     local statusDY = -partyStatusStep * (memberIndex - 1)
-    local inventoryDY = partyInventoryStep * (memberIndex - 1)
+    local inventoryDY = memberIndex > 1 and (partyInventoryFirstOffset + partyInventoryStep * (memberIndex - 2)) or 0
+    local inventoryFrameDY = memberIndex > 1 and (extendedFrameInventoryFirstOffset + extendedFrameInventoryStep * (memberIndex - 2)) or 0
 
     local memberGroup = newSprite:newGroup()
     memberGroup.name = "Player " .. memberIndex .. ": " .. playerName
@@ -1178,7 +1201,7 @@ local function drawMemberPanels(newSprite, playerRow, memberIndex)
     if memberIndex > 1 then
         local frames = {
             { "Extended frame status", extendedFrameStatusPath, extendedFrameStatusOrigin[1], extendedFrameStatusOrigin[2] - extendedFrameStatusStep * (memberIndex - 1) },
-            { "Extended frame inventory", extendedFrameInventoryPath, extendedFrameInventoryOrigin[1], extendedFrameInventoryOrigin[2] + extendedFrameInventoryStep * (memberIndex - 1) },
+            { "Extended frame inventory", extendedFrameInventoryPath, extendedFrameInventoryOrigin[1], extendedFrameInventoryOrigin[2] + inventoryFrameDY },
         }
         for _, frame in ipairs(frames) do
             if app.fs.isFile(frame[2]) then
@@ -1192,7 +1215,6 @@ local function drawMemberPanels(newSprite, playerRow, memberIndex)
     -- This member's own text: name, HP, bonuses (and the "Inventory" title, for the first member only)
     local textLayer = memberLayer("Text")
     addPlayerDetails(textLayer, playerName, currentHP, maxHP, attackBonus, defenceBonus, speedBonus, statusDY, inventoryDY, memberIndex == 1)
-    drawStatusSprites(textLayer, playerRow, statusDY)   -- (not drawn yet, see drawStatusSprites)
 
     -- HP: segments of 10% of the bar, so a raised maximum still fills the bar
     local hpImagePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\hitpoint.png"
@@ -1205,6 +1227,9 @@ local function drawMemberPanels(newSprite, playerRow, memberIndex)
     placeCel("Weapon", itemsPath .. playerRow["Equipped weapon"] .. ".png", 29, 202 + statusDY)
     placeCel("Armour", itemsPath .. playerRow["Equipped armour"] .. ".png", 58, 202 + statusDY)
     placeCel("Trinket", itemsPath .. playerRow["Equipped trinket"] .. ".png", 87, 202 + statusDY)
+
+    -- Status icons
+    drawStatusSprites(placeCel, playerRow, statusDY)
 
     -- Items
     local itemPoints = { {385, 35}, {412, 35}, {439, 35}, {385, 62}, {412, 62}, {439, 62} }
