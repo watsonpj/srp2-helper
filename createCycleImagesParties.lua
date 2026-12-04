@@ -55,20 +55,21 @@ local drawPlacementMarkers = false
 -- The first member stands for the party where it matters (which way the party is facing, whose map is shown).
 local groupsPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\SRP2 - Groups.csv"
 -- Each member after the first has their two panels moved: the status panel (name, HP, equipment: bottom left) UP by partyStatusStep,
--- and the inventory panel (items, likes: top right) DOWN by partyInventoryStep. Member 2 is moved once, member 3 twice.
--- (Each is the height of its extended frame less 1, so neighbouring frames share their border row: status 59 - 1, inventory 74 - 1.)
+-- and the inventory panel (name, items, likes: top right) DOWN by partyInventoryStep. Member 2 is moved once, member 3 twice.
 local partyStatusStep = 58
-local partyInventoryStep = 73
+local partyInventoryStep = 72
 -- Extended frame art for the members after the first. Each sits over the top of the existing UI (frames.png), in the place where the first
--- member's panel is, moved by the same step as that member's panel. A member's frames are the bottom layers of their folder, so they lie over
--- the previous member's layers and under their own.
+-- member's panel is, moved by its own step per member (the frame's height less 1, so neighbouring frames share a border row: status
+-- 59 - 1, inventory 74 - 1). These are separate from the steps above because the contents of a panel and its frame do not step the same.
+-- A member's frames are the bottom layers of their folder, so they lie over the previous member's layers and under their own.
 local extendedFrameStatusPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\extended frame status.png"        -- 134 x 59
 local extendedFrameInventoryPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\ui\\extended frame inventory.png"  -- 98 x 74
--- The top-left corner of each frame when it is drawn for the FIRST member's position (it is never drawn there, it is the position the steps
--- move it from). A GUESS from the sizes: the status frame in the bottom-left corner of the 480 x 240 picture, the inventory frame in the
--- top-right corner. If the frames land off the panel they belong to, these four numbers are what to change.
-local extendedFrameStatusOrigin = { 0, 181 }
-local extendedFrameInventoryOrigin = { 382, 12 }
+local extendedFrameStatusStep = 58
+local extendedFrameInventoryStep = 73
+-- The top-left corner of each frame at the FIRST member's position (it is never drawn there, it is the position the steps move it from).
+-- Set from testing: the status frame was 8 higher and 5 to the right of the first guess, the inventory frame 9 lower and 5 to the left.
+local extendedFrameStatusOrigin = { 5, 173 }
+local extendedFrameInventoryOrigin = { 377, 21 }
 
 --------------------------------------------------------------------------------------------------------------------------------
 -- Who stands where
@@ -1176,8 +1177,8 @@ local function drawMemberPanels(newSprite, playerRow, memberIndex)
     -- Extended frames (members after the first): over the UI and the previous member, under this member's own contents
     if memberIndex > 1 then
         local frames = {
-            { "Extended frame status", extendedFrameStatusPath, extendedFrameStatusOrigin[1], extendedFrameStatusOrigin[2] + statusDY },
-            { "Extended frame inventory", extendedFrameInventoryPath, extendedFrameInventoryOrigin[1], extendedFrameInventoryOrigin[2] + inventoryDY },
+            { "Extended frame status", extendedFrameStatusPath, extendedFrameStatusOrigin[1], extendedFrameStatusOrigin[2] - extendedFrameStatusStep * (memberIndex - 1) },
+            { "Extended frame inventory", extendedFrameInventoryPath, extendedFrameInventoryOrigin[1], extendedFrameInventoryOrigin[2] + extendedFrameInventoryStep * (memberIndex - 1) },
         }
         for _, frame in ipairs(frames) do
             if app.fs.isFile(frame[2]) then
