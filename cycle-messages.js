@@ -379,16 +379,17 @@ function isKO(c) {
   return num(c['Current HP']) <= 0;
 }
 
-// "You passed someone on the way here." A player who has moved passed someone when another PLAYER (enemies do not count) started this cycle
-// at the place the viewer has arrived at (their Previous location is this place) and has since left it (their Current location is somewhere
-// else). Someone who is still here is not "passed": they are listed under the other people here. The viewer and their own party are never
-// the someone, and a blank Previous location (a player's first cycle) matches nothing.
+// "You passed someone on the way here." Two players who swap places in one cycle (A to B and B to A) would pass each other on the way, and
+// the map is a grid of tiles, so they would never see each other. The viewer passed someone when another PLAYER (enemies do not count) moved
+// the opposite way: that player's Previous location is where the viewer has arrived, and their Current location is where the viewer came from.
+// Someone merely leaving the viewer's destination, or arriving at the viewer's starting point, is not a swap. The viewer's own party is never
+// the someone, and a blank location (a player's first cycle) matches nothing.
 function passedSomeoneOnTheWay(player, partyRows) {
-  const sameSpot = (a, b) => String(a == null ? '' : a).trim() !== '' && String(a).trim() === String(b == null ? '' : b).trim();
-  const loc = player['Current location'];
-  if (sameSpot(loc, player['Previous location'])) return false;   // the viewer did not move, so nobody was passed on the way
+  const clean = (v) => String(v == null ? '' : v).trim();
+  const from = clean(player['Previous location']), to = clean(player['Current location']);
+  if (!from || !to || from === to) return false;   // the viewer did not move, so nobody was passed on the way
   return state.characters.some(c => c !== player && !(partyRows || []).includes(c) && !isEnemyRow(c) &&
-    sameSpot(c['Previous location'], loc) && !sameSpot(c['Current location'], loc));
+    clean(c['Previous location']) === to && clean(c['Current location']) === from);
 }
 
 function getGrantedAction(itemName) {
