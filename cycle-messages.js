@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-10-14f'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-08a'; // srp2-build-stamp
 /* ============================================================
    SRP2 Cycle Messages — generates the pre-cycle status message
    each player would receive, in BBCode, ready to paste.
@@ -379,6 +379,18 @@ function isKO(c) {
   return num(c['Current HP']) <= 0;
 }
 
+// "You passed someone on the way here." A player who has moved passed someone when another PLAYER (enemies do not count) started this cycle
+// at the place the viewer has arrived at (their Previous location is this place) and has since left it (their Current location is somewhere
+// else). Someone who is still here is not "passed": they are listed under the other people here. The viewer and their own party are never
+// the someone, and a blank Previous location (a player's first cycle) matches nothing.
+function passedSomeoneOnTheWay(player, partyRows) {
+  const sameSpot = (a, b) => String(a == null ? '' : a).trim() !== '' && String(a).trim() === String(b == null ? '' : b).trim();
+  const loc = player['Current location'];
+  if (sameSpot(loc, player['Previous location'])) return false;   // the viewer did not move, so nobody was passed on the way
+  return state.characters.some(c => c !== player && !(partyRows || []).includes(c) && !isEnemyRow(c) &&
+    sameSpot(c['Previous location'], loc) && !sameSpot(c['Current location'], loc));
+}
+
 function getGrantedAction(itemName) {
   const item = findItem(itemName);
   if (!item || !item.action || item.action.trim() === '-') return null;
@@ -585,6 +597,7 @@ function buildCycleMessage(player, notes, opts) {
   let msg = `It is [B]Cycle ${cycle}[/B].\n\n`;
   msg += '[CENTER][/CENTER]\n\n';
   msg += loc === prevLoc ? `This is [B]${loc}[/B].\n\n` : `You have arrived at [B]${loc}[/B].\n\n`;
+  if (passedSomeoneOnTheWay(player, partyRows)) msg += 'You passed someone on the way here.\n\n';
 
   const region = getRegionForLocation(loc);
   if (region) msg += `${region.description}\n\n`;
