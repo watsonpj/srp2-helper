@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-08a'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-08b'; // srp2-build-stamp
 /* ============================================================
    SRP2 Cycle Messages — generates the pre-cycle status message
    each player would receive, in BBCode, ready to paste.
@@ -652,22 +652,15 @@ function buildCycleMessage(player, notes, opts) {
     msg += '\n';
   }
 
-  // Corpses — derived live from Status=KO at this location (players and enemies alike),
-  // never a separately maintained list, so it can't drift out of sync with combat results.
-  const corpsesHere = state.characters.filter(c => c !== player && c['Current location'] === loc && isKO(c));
+  // Corpses — derived live from the sheet: any PLAYER at 0 HP or less at this location, never a separately maintained list, so it can't
+  // drift out of sync with combat results. Defeated enemies are not reported at all (and the picture script does not draw them either).
+  const corpsesHere = state.characters.filter(c => c !== player && c['Current location'] === loc && isKO(c) && !isEnemyRow(c));
   if (corpsesHere.length) {
     msg += 'There are corpses here:\n';
-    corpsesHere.forEach(c => {
-      // Same Base Name preference as the "enemies present" listing above — a
-      // defeated enemy's corpse shouldn't show its internal disambiguation
-      // suffix either. Players don't have a Base Name, so they're unaffected.
-      const label = isEnemyRow(c) ? (c['Base Name'] || c['Name']) : c['Name'];
-      msg += `  - ${label}\n`;
-    });
+    corpsesHere.forEach(c => { msg += `  - ${c['Name']}\n`; });
     msg += '\n';
-    // One spoiler for all the defeated players' belongings, in the same order as the list (enemies have nothing on the sheet to show)
-    const playerCorpses = corpsesHere.filter(c => !isEnemyRow(c));
-    if (playerCorpses.length) msg += '[spoiler=Corpses]\n' + playerCorpses.map(describeCorpse).join('\n') + '[/spoiler]\n\n';
+    // One spoiler for all the defeated players' belongings, in the same order as the list
+    msg += '[spoiler=Corpses]\n' + corpsesHere.map(describeCorpse).join('\n') + '[/spoiler]\n\n';
   }
 
   // Messages left at this tile
