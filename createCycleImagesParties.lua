@@ -24,12 +24,12 @@ local regeneratePlayerSprites = true  -- false = use the sprites already in the 
 local spriteArtPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\"            -- holds the skin, hair, upper, lower, accessory over, accessory under, weapon over and weapon under folders
 local playerSpritePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\output\\" -- where the finished player sprites go
 
--- Identity-obscuring items. DUMMIED OUT: the list is empty, so nothing happens yet.
--- A player wearing one of these as their trinket is drawn in everyone else's picture as a generic stranger instead
--- (they still see themselves normally). To switch it on, add the item here and make the stranger art:
---     disguiseItems["Stranger Ring"] = true      and      output\stranger SW.png, SE, NE and NW
+-- Identity-obscuring items: the items in this list, worn as a trinket, make the wearer appear in everyone else's picture as a generic
+-- stranger instead (they still see themselves normally). The art needed is output\stranger SW.png, SE, NE and NW (the name is below).
+-- Until that art exists, the console says "Player sprite not found" for the stranger and they are left out of other people's pictures.
 local disguiseItems = {}
-local disguiseSpriteName = "stranger"  -- PLACEHOLDER: the file name, without the direction, of the generic stranger sprite
+disguiseItems["Stranger Ring"] = true
+local disguiseSpriteName = "stranger"  -- the file name, without the direction, of the generic stranger sprite
 
 -- Players stand in the SAME place in every picture of a location: a player's side depends only on where THEY came from, never on who is
 -- looking. Enemies are the exception on purpose: they stand on the side OPPOSITE whoever's picture it is, and face them.
@@ -38,10 +38,13 @@ local disguiseSpriteName = "stranger"  -- PLACEHOLDER: the file name, without th
 -- each goes to the side with the fewest players so far, and ties go in this order.
 local stationaryDirectionOrder = {"SE", "NW", "SW", "NE"}
 
--- The centre tile is kept for an NPC or a point of interest. DUMMIED OUT: nothing yet says which location has one, so this list is empty.
--- To try it: centreEntities["A1"] = "campfire" draws centre\campfire.png on the centre tile of every picture of A1.
-local centreEntities = {}
-local centreSpritePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\centre\\"  -- PLACEHOLDER: the folder those images would be in
+-- The centre tile holds the NPC or point of interest of the location (the two are treated as the same thing). Which one is read from the
+-- location's own CSV: the decoration tile image on the tile labelled D4, the same place the cycle message page reads it. That name (without
+-- ".png") is the file drawn from the folder below, on the centre tile of every picture of that location, so Ball.png on D4 draws
+-- "NPCs and POIs\Ball.png". A blank cell or none.png means nothing is drawn. A sprite missing from the folder is reported once per run.
+local locationsPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\locations\\"
+local centreSpritePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\NPCs and POIs\\"
+local centreTileLabel = "D4"
 
 -- Diagnostic, leave off normally: draws small squares on every picture to show where things are placed.
 --   red = each player tile's draw point   magenta = each enemy tile's   white = the centre tile's   blue = the standing spot, the point + (16, 44): a player's feet, and where enemy feet are put
@@ -954,6 +957,24 @@ local function reportOnce(message)
     end
 end
 
+-- The NPC or point of interest of a location: the decoration tile image of its D4 tile, without ".png"; nil when there is none.
+local centreEntityCache = {}
+local function centreEntityOf(location)
+    if centreEntityCache[location] == nil then
+        local found = false
+        local rows = readCSV(locationsPath .. location .. ".csv")
+        for _, rowData in ipairs(rows or {}) do
+            if tostring(rowData[1] or ""):gsub("^%s+", ""):gsub("%s+$", ""):upper() == centreTileLabel then
+                local name = tostring(rowData[5] or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%.[pP][nN][gG]$", "")
+                if name ~= "" and name:lower() ~= "none" then found = name end
+                break
+            end
+        end
+        centreEntityCache[location] = found
+    end
+    return centreEntityCache[location] or nil
+end
+
 -- Works out who stands where in a location, as a list of {kind, name, x, y, path}, plus the set of tiles the PLAYERS (and the centre)
 -- take. Players take the next free tile on their side in sheet order and enemies take their tiles in sheet order. Nothing about the
 -- players depends on who is looking, EXCEPT a disguised player's sprite; the enemies stand opposite the viewer, facing them.
@@ -997,8 +1018,8 @@ local function planCast(location, viewerName, viewerDirection)
         end
     end
 
-    local centreName = centreEntities[location]
-    if centreName and centreName ~= "" then
+    local centreName = centreEntityOf(location)
+    if centreName then
         local x, y = tilePoint(centreTile[1], centreTile[2])
         table.insert(cast, { kind = "Centre", name = centreName, x = x, y = y,
             path = centreSpritePath .. centreName .. ".png", missing = "Centre sprite not found: " })
@@ -1022,7 +1043,7 @@ local function drawCast(newSprite, parentGroup, cast)
             placeStandingImage(layer, imageCel, member.x, member.y, member.kind)
             image:close()
         else
-            print(member.missing .. member.path)
+            if member.kind == "Centre" then reportOnce(member.missing .. member.path) else print(member.missing .. member.path) end
         end
     end
 end
@@ -1329,7 +1350,7 @@ for _, party in ipairs(parties) do
     local speedBonus = statBonus(playerRow, "Speed")
     local currentLikes = playerRow["Likes"]
     local currentCycle = playerRow["Cycle"]
-    local locationCSV = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\locations\\" .. currentLocation .. ".csv"
+    local locationCSV = locationsPath .. currentLocation .. ".csv"
 
     -- Read the location CSV data
     local csvData, err = readCSV(locationCSV)

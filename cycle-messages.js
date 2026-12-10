@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-08b'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-10a'; // srp2-build-stamp
 /* ============================================================
    SRP2 Cycle Messages — generates the pre-cycle status message
    each player would receive, in BBCode, ready to paste.
@@ -806,7 +806,7 @@ function parseGroupsText(text) {
 
 // Who is in which party. Returns { parties: [{ name, members: [rows] }], notices: [text] }. Parties from the file come first, in its order, then
 // everyone else on their own, in sheet order, so a problem in the file can never leave anyone without a message:
-//   - a name that is not a player on the sheet (or matches two) is left out;  - a defeated player is left out;  - a player already in an
+//   - a name that is not a player on the sheet (or matches two) is left out;  - a defeated player is left out, and gets no message at all;  - a player already in an
 //   earlier row stays there;  - members who are at different locations are not a party, so they get their own messages.
 function buildParties() {
   const players = state.characters.filter(c => !isEnemyRow(c));
@@ -840,8 +840,11 @@ function buildParties() {
   });
   const left = players.filter(c => !claimed.has(c));
   if (state.groups && left.some(c => !isKO(c))) notices.push(`These players are not in Groups.csv, so each has their own message: ${left.filter(c => !isKO(c)).map(c => c['Name'].trim()).join(', ')}.`);
-  left.forEach(c => parties.push({ name: (c['Name'] || '').trim(), members: [c] }));
-  return { parties, notices };
+  // A defeated player (0 HP or less) gets no message at all. They are still on the sheet, so everyone else still sees their body.
+  left.filter(c => !isKO(c)).forEach(c => parties.push({ name: (c['Name'] || '').trim(), members: [c] }));
+  const defeated = players.filter(c => isKO(c));
+  const defeatedNote = defeated.length ? `No message for ${defeated.length === 1 ? 'a defeated player' : defeated.length + ' defeated players'}: ${defeated.map(c => c['Name'].trim()).join(', ')}.` : '';
+  return { parties, notices, defeatedNote };
 }
 
 // One message for a party: the place described once, then a header for each member with what is theirs (status, actions, inventory, win condition).
@@ -896,12 +899,18 @@ document.getElementById('generate-btn').addEventListener('click', () => {
     notice.textContent = 'No location grids are loaded, so these messages have no region description and no point of interest. Upload the locations folder to include them.';
     body.appendChild(notice);
   }
-  const { parties, notices } = buildParties();
+  const { parties, notices, defeatedNote } = buildParties();
   if (notices.length) {         // problems with Groups.csv: shown once, never part of a message
     const box = document.createElement('div');
     box.className = 'card-warning'; box.id = 'groups-notice'; box.style.whiteSpace = 'pre-line';
     box.textContent = 'Groups.csv: ' + notices.join('\n');
     body.appendChild(box);
+  }
+  if (defeatedNote) {            // not part of any message either
+    const note = document.createElement('div');
+    note.className = 'card-warning'; note.id = 'defeated-note';
+    note.textContent = defeatedNote;
+    body.appendChild(note);
   }
   parties.forEach(party => {
     const player = party.members[0];
