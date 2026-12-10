@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['app.js'] = '2026-12-10a'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['app.js'] = '2026-12-10f'; // srp2-build-stamp
 /* ============================================================
    SRP2 Session Ledger — app logic
    All state lives in memory (no localStorage), everything runs
@@ -694,11 +694,11 @@ function hasBookmark(character) {
   return !!val && val !== '-1';
 }
 
-// Zombie status overrides everything else: "can only move or attack, cannot
-// perform any special actions" — so every non-Damage* action is blocked
-// outright regardless of equipment, including Return, Cure, and Rest. (If you
-// want Reload/Prepare Spell exempted from this — since a Zombie mid-reload is
-// a reasonable ask — that's a one-line change, just say so.)
+// Zombie status overrides everything else: "can only move or attack. Replaces
+// attacks with Zombie Bite." — so a Zombie has exactly one action here, Zombie
+// Bite; every other action is blocked outright regardless of equipment,
+// including Return, Cure, Rest and their own weapon. Vampire, in turn, adds
+// Vampire Bite to what a character can do. (Moving is not a helper action.)
 // A couple of action names are always available regardless of their Type
 // column, because the "no item link + not Miscellaneous = bestiary-only"
 // heuristic below assumes only Miscellaneous actions are ever innate — which
@@ -708,10 +708,11 @@ function hasBookmark(character) {
 const ALWAYS_INNATE_ACTION_NAMES = ['rest'];
 
 function isActionAvailableToPlayer(action, character) {
-  if (hasStatus(character, 'Zombie') && !action.type.startsWith('Damage')) {
-    return false;
-  }
   const nameLower = action.name.trim().toLowerCase();
+  // Zombie replaces every attack with Zombie Bite and allows nothing else; Vampire adds Vampire Bite to what the character can already do.
+  // Neither bite is available to anyone else (they are the bestiary's, or the status's own).
+  if (hasStatus(character, 'Zombie')) return nameLower === 'zombie bite';
+  if (nameLower === 'vampire bite') return hasStatus(character, 'Vampire');
   if (nameLower === 'return') {
     return hasBookmark(character);
   }
@@ -1695,23 +1696,8 @@ function applyTransform(a, attacker) {
 // Rolls the target's own status-effect chance for this action's Effect column
 // (a coinflip, unless it's an outright buff), respecting immunity. Returns a
 // short note describing what happened, or '' if there was nothing to roll.
-// Vampire and Zombie both spread through any attack their carrier makes, not
-// just their signature bite — a separate 50% roll per status, independent of
-// whatever the ability's own Effect column does.
-function rollContagion(attacker, target) {
-  if (!attacker || !target) return '';
-  const notes = [];
-  ['Vampire', 'Zombie'].forEach(statusName => {
-    if (!hasStatus(attacker, statusName)) return;
-    if (isImmuneTo(target, statusName)) {
-      notes.push(`${target['Name']} is immune to ${statusName} — it doesn't spread.`);
-    } else if (Math.random() < 0.5) {
-      setStatus(target, statusName, true);
-      notes.push(`${target['Name']} is now afflicted with ${statusName}, spread from ${attacker['Name']}!`);
-    }
-  });
-  return notes.join(' — ');
-}
+// Vampire and Zombie no longer spread through every attack: only their own bite (Vampire Bite, Zombie Bite) has the chance, through the
+// ability's Effect column (StatusVampire / StatusZombie), rolled by rollAbilityEffect like any other status chance.
 
 function rollAbilityEffect(a, attacker, target) {
   const effect = a.effect || '';
@@ -2116,10 +2102,6 @@ function performAction(a, opts = {}) {
   // Passive retaliation from the target's own armour (Thorned Breastplate, Molten Armour, etc.)
   const retaliationNotes = isDamageType ? applyRetaliation(target, attacker) : [];
 
-  // Vampire/Zombie attackers can spread their own status through any attack,
-  // independent of whatever the specific ability's own Effect column does.
-  const contagionNote = isDamageType ? rollContagion(attacker, target) : '';
-
   // The ability's own status-effect chance (coinflip, unless it's a guaranteed buff)
   const effectNote = rollAbilityEffect(a, attacker, target);
 
@@ -2155,7 +2137,7 @@ function performAction(a, opts = {}) {
     rollLines,
     resultLine,
     transform: transformNote,
-    note: [note, ...retaliationNotes, contagionNote, effectNote, itemNote].filter(Boolean).join(' — '),
+    note: [note, ...retaliationNotes, effectNote, itemNote].filter(Boolean).join(' — '),
   });
 
   renderRoster();

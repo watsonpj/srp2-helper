@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-10a'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-10f'; // srp2-build-stamp
 /* ============================================================
    SRP2 Cycle Messages — generates the pre-cycle status message
    each player would receive, in BBCode, ready to paste.
@@ -79,7 +79,10 @@ function rowsToObjects(rows) {
   const headers = rows[0];
   const objs = rows.slice(1).map(r => {
     const o = {};
-    headers.forEach((h, i) => { o[h] = r[i] !== undefined ? r[i] : ''; });
+    headers.forEach((h, i) => {
+      const v = r[i] !== undefined ? r[i] : '';
+      o[h] = (h === '' && o[h]) ? (v ? o[h] + ', ' + v : o[h]) : v;   // two columns with no header (the Win Conditions file has them) would overwrite each other: keep both
+    });
     return o;
   });
   return { headers, objs };
@@ -223,15 +226,27 @@ makeSimpleUploadHandler('regions-upload', o => ({
   id: num(o.ID, 0), name: o.Name || '', description: o.Description || '',
 }), (rows) => { state.regions = rows; });
 
-// Win conditions: ID, Name, Description. Rows with no name (the WIP file has blank placeholder rows) and any unnamed extra columns are ignored.
-makeSimpleUploadHandler('wincond-upload', o => ({
-  id: num(o.ID, 0), name: (o.Name || '').trim(), description: (o.Description || '').trim(),
-}), (rows) => { state.winConditions = rows.filter(r => r.name); });
+// Win conditions: ID, Name, Description, then unnamed columns that hold "OR" markers and the other names a condition goes by ("Monarchy",
+// "Undead Horde, Eternal Night": a cell can list several, separated by commas). A sheet may cite a condition by its Name or by any of those
+// names. A row with neither (the file has blank placeholder rows) is ignored; a row with only other names is still kept, under its first one.
+function winConditionFromRow(o) {
+  const aliases = [];
+  Object.keys(o).forEach(k => {
+    if (['id', 'name', 'description'].includes(k.trim().toLowerCase())) return;
+    String(o[k] || '').split(',').map(a => a.trim()).filter(a => a && a.toUpperCase() !== 'OR').forEach(a => aliases.push(a));
+  });
+  return { id: num(o.ID, 0), name: (o.Name || '').trim(), description: (o.Description || '').trim(), aliases };
+}
+makeSimpleUploadHandler('wincond-upload', winConditionFromRow, (rows) => { state.winConditions = rows.filter(r => r.name || r.aliases.length); });
 
-makeSimpleUploadHandler('poi-upload', o => ({
+function poiFromRow(o) {
+  return {
   id: num(o.ID, 0), name: o.Name || '', description: o.Description || '', action: o.Action || '',
   actionDescription: o['Action description'] || '', notes: o.Notes || '', location: o.Location || '',
-}), (rows) => { state.poi = rows; });
+  type: o.Type || '', region: o.Region || '',
+  };
+}
+makeSimpleUploadHandler('poi-upload', poiFromRow, (rows) => { state.poi = rows; });
 
 // Messages: wide grid (location codes as columns) → tidy { locCode: [text, ...] }, replacing everything.
 document.getElementById('messages-upload').addEventListener('change', (e) => {
@@ -456,28 +471,45 @@ const FLEE_DESCRIPTION = 'Travel to a new location at the end of the turn.';
 // action is worth offering. A list such as "Enemy, Player" is met by any of its kinds; blank means always.
 //   Enemy     a living enemy at the location          Player    another living player (never the viewer, never a defeated one)
 //   Death     the viewer is defeated (Revive)          POI       a point of interest at the location (the Place actions)
-//   Merchant  a point of interest that offers Shop     Soil      a point of interest whose name says soil (Loamy Soil: Plant)
-// A kind this code does not know is treated as met, so an action is never hidden for a reason that cannot be checked.
+//   Merchant  a point of interest that offers Shop     Soil      a point of interest whose name says soil (older sheets)
+//   A point of interest's own name ("Loamy Soil", "Throne 4"): met only at that point of interest. Several can be listed.
+// A kind this code does not know (and that is not a point of interest's name) is treated as met, so an action is never hidden for a reason
+// that cannot be checked.
 // Points of interest come from the location grids (the "locations" folder upload), so without them POI, Merchant and Soil are never met.
 const TRIGGER_KINDS = ['enemy', 'player', 'death', 'poi', 'merchant', 'soil'];
 function getTriggerKinds(row) { return String(row && row.trigger != null ? row.trigger : '').split(',').map(k => k.trim().toLowerCase()).filter(Boolean); }
+function isPoiName(kind) { return state.poi.some(p => String(p.name || '').trim().toLowerCase() === kind); }
+// An action whose Trigger is "POI" can be limited to particular points of interest by a note in its Notes column: "Available at Throne 0-3",
+// "Available at Shrine of the Lord", "Available at A, B". A range ("Throne 0-3") covers every number in it. If none of the named places exists
+// in the POI sheet (a misspelling), the limit is ignored rather than hiding the action everywhere.
+function poiLimitOf(row) {
+  const m = String(row && row.notes != null ? row.notes : '').match(/available at\s+(.+)/i);
+  if (!m) return null;
+  const names = [];
+  m[1].split(/,|\band\b/i).map(t => t.trim().replace(/\.$/, '')).filter(Boolean).forEach(t => {
+    const r = t.match(/^(.*?)(\d+)\s*-\s*(\d+)$/);
+    if (r) { for (let n = Number(r[2]); n <= Number(r[3]); n++) names.push((r[1] + n).trim().toLowerCase()); } else names.push(t.toLowerCase());
+  });
+  return names.some(isPoiName) ? names : null;
+}
 function actionTriggerMet(row, player, poi) {
   const kinds = getTriggerKinds(row);
   if (!kinds.length) return true;
-  if (kinds.some(k => !TRIGGER_KINDS.includes(k))) return true;
+  if (kinds.some(k => !TRIGGER_KINDS.includes(k) && !isPoiName(k))) return true;
   const others = state.characters.filter(c => c !== player && c['Current location'] === player['Current location'] && !isKO(c));
   const met = {
     enemy: others.some(isEnemyRow),
     player: others.some(c => !isEnemyRow(c)),
     death: isKO(player),
-    poi: !!poi,
+    poi: !!poi && (() => { const lim = poiLimitOf(row); return !lim || lim.includes(String(poi.name || '').trim().toLowerCase()); })(),
     merchant: !!poi && String(poi.action || '').trim().toLowerCase() === 'shop',
     soil: !!poi && /\bsoil\b/i.test(String(poi.name || '')),
   };
-  return kinds.some(k => met[k]);
+  const poiName = poi ? String(poi.name || '').trim().toLowerCase() : '';
+  return kinds.some(k => TRIGGER_KINDS.includes(k) ? met[k] : poiName === k);
 }
 // True for an action that can only be offered where there is a point of interest, which cannot be known until location grids are loaded.
-function triggerNeedsPlace(row) { return getTriggerKinds(row).some(k => k === 'poi' || k === 'merchant' || k === 'soil'); }
+function triggerNeedsPlace(row) { return getTriggerKinds(row).some(k => k === 'poi' || k === 'merchant' || k === 'soil' || isPoiName(k)); }
 
 // A character has a bookmark when the Bookmark field holds something other than blank or "-1" (the sheet's "none set" sentinel). This is
 // the same rule the combat helper uses for Return, so the two tools agree.
@@ -574,9 +606,10 @@ function lookupWinCondition(player, notes) {
   if (!key) return null;   // the sheet has no such column yet; the status line under the upload says so once
   const raw = String(player[key] || '').trim();
   if (!raw) { notes.push('No win condition is set for this player, so none is printed.'); return null; }
-  const found = state.winConditions.find(w => w.name.trim().toLowerCase() === raw.toLowerCase());
+  const same = (a) => String(a || '').trim().toLowerCase() === raw.toLowerCase();
+  const found = state.winConditions.find(w => same(w.name)) || state.winConditions.find(w => (w.aliases || []).some(same));
   if (!found) { notes.push('Win condition "' + raw + '" is not in the Win Conditions list, so none is printed.'); return null; }
-  return found;
+  return { ...found, name: (found.name || '').trim() || (found.aliases || [])[0] || raw };   // a condition with no official name yet goes by its first other name
 }
 
 // `opts` is only used for a party (see buildPartyMessage): { party: [the party's rows], part: 'shared' | 'personal' }. With no opts the whole message
@@ -699,29 +732,38 @@ function buildCycleMessage(player, notes, opts) {
     if (prompt) msg += `[I]${prompt}[/I]\n`;
     else if (targets.length && actionNeedsTarget(description)) msg += `[I]Select a target: ${targets.join(', ')}[/I]\n`;
   };
-  const weaponAction = getGrantedAction(player['Equipped weapon']);
-  if (weaponAction) addAction(weaponAction.name, weaponAction.description, weaponAction.roll, weaponAction.row);
-  ['Equipped armour', 'Equipped trinket'].forEach(slot => {
-    const worn = getGrantedAction(player[slot]);
-    if (worn) addAction(worn.name, worn.description, worn.roll, worn.row);
-  });
-  if (poi && poi.action && poi.action.trim()) { const poiRow = findActionRow(poi.action); addAction(poi.action.trim(), describePoiAction(poi.action, poi.actionDescription), formatRoll(poiRow), poiRow); }
-  for (let i = 1; i <= 6; i++) {
-    const invAction = getGrantedAction(player[`Inventory slot ${i}`]);
-    if (invAction && !isEquipmentItem(invAction.item)) addAction(invAction.name, invAction.description, invAction.roll, invAction.row);
+  // Zombie: "can only move or attack", and attacks are replaced with Zombie Bite, so a Zombie is offered that and Move or Flee and nothing else.
+  // Vampire: adds Vampire Bite to the list of abilities, on top of everything else.
+  const statusNames = getActiveStatuses(player).map(st => String(st.name || '').trim().toLowerCase());
+  const isZombie = statusNames.includes('zombie');
+  const biteOf = (name) => { const row = findActionRow(name); if (row) addAction(row.name.trim(), row.description, formatRoll(row), row); };
+  if (isZombie) biteOf('Zombie Bite');
+  else {
+    const weaponAction = getGrantedAction(player['Equipped weapon']);
+    if (weaponAction) addAction(weaponAction.name, weaponAction.description, weaponAction.roll, weaponAction.row);
+    ['Equipped armour', 'Equipped trinket'].forEach(slot => {
+      const worn = getGrantedAction(player[slot]);
+      if (worn) addAction(worn.name, worn.description, worn.roll, worn.row);
+    });
+    if (statusNames.includes('vampire')) biteOf('Vampire Bite');
+    if (poi && poi.action && poi.action.trim() && poi.action.trim() !== '-') { const poiRow = findActionRow(poi.action); addAction(poi.action.trim(), describePoiAction(poi.action, poi.actionDescription), formatRoll(poiRow), poiRow); }
+    for (let i = 1; i <= 6; i++) {
+      const invAction = getGrantedAction(player[`Inventory slot ${i}`]);
+      if (invAction && !isEquipmentItem(invAction.item)) addAction(invAction.name, invAction.description, invAction.roll, invAction.row);
+    }
   }
   if (leftOutNoGrids.length) notes.push([...new Set(leftOutNoGrids)].join(', ') + ' ' + (new Set(leftOutNoGrids).size > 1 ? 'need' : 'needs') + ' a point of interest at this location, but no location grids are loaded, so ' + (new Set(leftOutNoGrids).size > 1 ? 'they are' : 'it is') + ' left out.');
   // The standard actions. With nothing to fight everyone has Manage Inventory, Rest, Post and Move; with enemies here there is only Flee,
   // which happens at the end of the turn. Directions are only those that exist from where the player stands. A defeated player has none.
   if (!isKO(player)) {
-    if (!enemiesHere.length) {
+    if (!enemiesHere.length && !isZombie) {
       ['Manage Inventory', 'Rest', 'Post'].forEach(standard => { const row = findActionRow(standard); addAction(standard, row ? row.description : '', formatRoll(row), row); });
       // Loot needs a corpse here and nobody else alive (no other player, no enemy), so there is nothing to stop you taking your time.
       // It is not in the Actions sheet, so its wording is here; a point of interest that offers Loot already is listed instead of it.
       const someoneElseAlive = state.characters.some(c => c !== player && !partyRows.includes(c) && c['Current location'] === loc && !isKO(c));
       if (corpsesHere.length && !someoneElseAlive) addAction('Loot', LOOT_DESCRIPTION, '', null);
     }
-    const bookmark = getBookmark(player);
+    const bookmark = isZombie ? '' : getBookmark(player);   // a Zombie cannot use Return
     if (bookmark) {   // a marked location to go back to, so Return is available (peace or combat)
       const returnRow = findActionRow('Return'); addAction('Return', returnRow ? returnRow.description : '', formatRoll(returnRow), returnRow);
       if (!getMoveDirections(bookmark)) notes.push('Bookmark "' + bookmark + '" is not on the A1-H8 map. Return is still offered, as the combat helper would.');
