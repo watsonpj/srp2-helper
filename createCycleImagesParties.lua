@@ -1587,7 +1587,11 @@ for _, party in ipairs(parties) do
     -------------------------------------------------------------------------------------------------------------------------------
 
     -- Save the new sprite as a .ase file
-    local outputFilename = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\cycle images\\" .. party.fileName .. " " .. currentLocation .. ".ase"
+    -- The file is named "<name> <location> Cycle <number>.ase", the number being the "Cycle" column of the player the picture is for (the same
+    -- number the picture prints). A blank Cycle leaves the "Cycle ..." part off rather than naming the file "Cycle .ase".
+    local cycleTag = rtrim(tostring(currentCycle or "")):gsub("^%s+", ""):gsub('[\\/:*?"<>|]', "-")
+    if cycleTag ~= "" then cycleTag = " Cycle " .. cycleTag end
+    local outputFilename = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\cycle images\\" .. party.fileName .. " " .. currentLocation .. cycleTag .. ".ase"
     if drawPlacementMarkers then
         drawPlacementMarkerLayer(newSprite, parentGroup)
     end
