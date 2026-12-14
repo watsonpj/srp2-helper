@@ -8,15 +8,20 @@ local startY = 47   -- Y position in image to begin creating grid from
 local gridWidth = 7
 local gridHeight = 7
 
+-- The world map is mapSize x mapSize locations: letters A to H and numbers 1 to 8 make 8; going to I9 makes 9. The minimap's nodes are placed
+-- from this. (The minimap's background art has to be drawn for the same size.)
+local mapSize = 9
+
 local offsetX = 18 -- offset per tile image when drawing grid
 local offsetY = 10
 
 -- Settings for the character sheet
 -- Defeated (0 HP) enemies are never drawn. Defeated players are drawn as corpses and do not get a cycle image of their own.
 local drawPlayerCorpses = true    -- false = leave player corpses out of the picture
--- PLACEHOLDER PATH: change this to the real corpse sprite. It is one generic sprite, drawn once per corpse.
--- Until the file exists no corpses are drawn, and the console says so once per run.
-local corpseSpritePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\corpses\\corpse.png"
+-- The "misc" folder holds the generic sprites: corpse.png (one sprite, drawn once per corpse) and the stranger sprites (see below).
+-- If corpse.png is missing no corpses are drawn, and the console says so once per run.
+local miscPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\misc\\"
+local corpseSpritePath = miscPath .. "corpse.png"
 
 -- Player sprites are made again from the character sheet every run, so a changed weapon shows up straight away.
 -- They are written to the output folder with the names the pictures use: "<Name> SW.png", SE, NE and NW.
@@ -25,11 +30,11 @@ local spriteArtPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\"     
 local playerSpritePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\output\\" -- where the finished player sprites go
 
 -- Identity-obscuring items: the items in this list, worn as a trinket, make the wearer appear in everyone else's picture as a generic
--- stranger instead (they still see themselves normally). The art needed is output\stranger SW.png, SE, NE and NW (the name is below).
--- Until that art exists, the console says "Player sprite not found" for the stranger and they are left out of other people's pictures.
+-- stranger instead (they still see themselves normally). The art needed is misc\Stranger SW.png, SE, NE and NW (the name is below).
+-- If that art is missing, the console says "Player sprite not found" for the stranger and they are left out of other people's pictures.
 local disguiseItems = {}
 disguiseItems["Stranger Ring"] = true
-local disguiseSpriteName = "stranger"  -- the file name, without the direction, of the generic stranger sprite
+local disguiseSpriteName = "Stranger"  -- the file name, without the direction, of the generic stranger sprite (in the misc folder)
 
 -- Players stand in the SAME place in every picture of a location: a player's side depends only on where THEY came from, never on who is
 -- looking. Enemies are the exception on purpose: they stand on the side OPPOSITE whoever's picture it is, and face them.
@@ -41,9 +46,14 @@ local stationaryDirectionOrder = {"SE", "NW", "SW", "NE"}
 -- The centre tile holds the NPC or point of interest of the location (the two are treated as the same thing). Which one is read from the
 -- location's own CSV: the decoration tile image on the tile labelled D4, the same place the cycle message page reads it. That name (without
 -- ".png") is the file drawn from the folder below, on the centre tile of every picture of that location, so Ball.png on D4 draws
--- "NPCs and POIs\Ball.png". A blank cell or none.png means nothing is drawn. A sprite missing from the folder is reported once per run.
+-- "Ball.png" in the folder below. A blank cell or none.png means nothing is drawn. A sprite missing from the folder is reported once per run.
 local locationsPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\locations\\"
-local centreSpritePath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\NPCs and POIs\\"
+-- The art is on a 161 x 121 canvas, with the figure itself about 81 x 82 in the middle of it, so the whole canvas is centred on the centre tile.
+-- The folders are tried in order; the first is the main one, the second only catches art still in the old subfolder.
+local centreSpritePaths = {
+    "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\",
+    "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\NPCs and POIs\\",
+}
 local centreTileLabel = "D4"
 
 -- Diagnostic, leave off normally: draws small squares on every picture to show where things are placed.
@@ -329,7 +339,8 @@ end
 -- across and 44 down from that corner, which makes the spot a figure's feet stand on the tile's point + (16, 44). (The old slot table wrote
 -- every slot as "feet - (16, 44)": the same thing.)
 -- Each kind of figure is placed on its OWN terms: none depends on another kind's art or size.
---   "topLeft"  the sprite's top-left corner goes on the tile's point (players; also corpses and the centre entity, until their art is settled)
+--   "topLeft"  the sprite's top-left corner goes on the tile's point (players; also corpses, until their art is settled)
+--   "centre"   the middle of the sprite's canvas goes on the tile's point (the centre entity)
 --   "feet"     the sprite's feet go on the standing spot. Its feet are centred across its canvas and `margin` pixels above the bottom of it.
 --              Enemy art is a 48 x 48 canvas with the feet 8 to 12 pixels from the bottom, so `margin` is 10, the middle of that.
 -- `nudge` is {x, y} in pixels, to shift a whole kind of figure if its art needs it (a negative y lifts it).
@@ -338,14 +349,17 @@ local placement = {
     Player = { mode = "topLeft", nudge = {0, 0} },
     Enemy  = { mode = "feet", margin = 10, nudge = {0, 0} },
     Corpse = { mode = "topLeft", nudge = {0, 0} },
-    Centre = { mode = "topLeft", nudge = {0, 0} },
+    Centre = { mode = "centre", nudge = {0, 0} },   -- the canvas's centre goes on the tile's centre (the art is on a 161 x 121 canvas)
 }
 local sizesSeen = {}                  -- for the summary at the end: kind -> "width x height" -> true
 
 local function placeStandingImage(layer, imageCel, pointX, pointY, kind)
     local rule = placement[kind] or placement.Player
     local x, y = pointX, pointY
-    if rule.mode == "feet" then
+    if rule.mode == "centre" then
+        x = pointX - math.floor(imageCel.width / 2)
+        y = pointY - math.floor(imageCel.height / 2)
+    elseif rule.mode == "feet" then
         x = pointX + standingPointX - math.floor(imageCel.width / 2)
         y = pointY + standingPointY - (imageCel.height - (rule.margin or 0))
     end
@@ -521,7 +535,7 @@ local function drawTextOnLayer(targetLayer, text, startX, startY, align, options
 
     -- Adjust starting position based on alignment
     if align == "centre" then
-        startX = startX - (totalWidth / 2)
+        startX = math.floor(startX - (totalWidth / 2))   -- whole pixels: a text of odd width (the letter I is 7 wide, so "I9") would otherwise land on half a pixel
     elseif align == "right" then
         startX = startX - totalWidth
     end
@@ -978,6 +992,12 @@ end
 -- Works out who stands where in a location, as a list of {kind, name, x, y, path}, plus the set of tiles the PLAYERS (and the centre)
 -- take. Players take the next free tile on their side in sheet order and enemies take their tiles in sheet order. Nothing about the
 -- players depends on who is looking, EXCEPT a disguised player's sprite; the enemies stand opposite the viewer, facing them.
+local function centreSpriteFile(name)
+    for _, folder in ipairs(centreSpritePaths) do
+        if app.fs.isFile(folder .. name .. ".png") then return folder .. name .. ".png" end
+    end
+    return centreSpritePaths[1] .. name .. ".png"   -- not found anywhere: this is the path the message names
+end
 local function planCast(location, viewerName, viewerDirection)
     local cast, taken = {}, {}
     local function claim(row, col) taken[row .. "," .. col] = true end
@@ -992,7 +1012,8 @@ local function planCast(location, viewerName, viewerDirection)
             claim(tile[1], tile[2])
             local x, y = tilePoint(tile[1], tile[2])
             table.insert(cast, { kind = "Player", name = player.playerName, x = x, y = y,
-                path = playerSpritePath .. spriteNameFor(player, viewerName) .. " " .. direction .. ".png",
+                path = ((spriteNameFor(player, viewerName) == disguiseSpriteName and player.playerName ~= disguiseSpriteName) and miscPath or playerSpritePath)
+                    .. spriteNameFor(player, viewerName) .. " " .. direction .. ".png",
                 missing = "Player sprite not found, so not drawn: " })
         else
             reportOnce("No free player slot at " .. location .. " (" .. direction .. "): not drawing " .. player.playerName)
@@ -1022,7 +1043,7 @@ local function planCast(location, viewerName, viewerDirection)
     if centreName then
         local x, y = tilePoint(centreTile[1], centreTile[2])
         table.insert(cast, { kind = "Centre", name = centreName, x = x, y = y,
-            path = centreSpritePath .. centreName .. ".png", missing = "Centre sprite not found: " })
+            path = centreSpriteFile(centreName), missing = "Centre sprite not found: " })
     end
     return cast, taken
 end
@@ -1485,17 +1506,10 @@ for _, party in ipairs(parties) do
     local exploredImage, exploredImageCel = loadImage(exploredImagePath)
     local currentImage, currentImageCel = loadImage(currentImagePath)
 
-    -- Mapping for coordinate positions (A1, B1, C1... H8)
-    local coords = {
-        {36, 8}, {40, 10}, {44, 12}, {48, 14}, {52, 16}, {56, 18}, {60, 20}, {64, 22},
-        {32, 10}, {36, 12}, {40, 14}, {44, 16}, {48, 18}, {52, 20}, {56, 22}, {60, 24},
-        {28, 12}, {32, 14}, {36, 16}, {40, 18}, {44, 20}, {48, 22}, {52, 24}, {56, 26},
-        {24, 14}, {28, 16}, {32, 18}, {36, 20}, {40, 22}, {44, 24}, {48, 26}, {52, 28},
-        {20, 16}, {24, 18}, {28, 20}, {32, 22}, {36, 24}, {40, 26}, {44, 28}, {48, 30},
-        {16, 18}, {20, 20}, {24, 22}, {28, 24}, {32, 26}, {36, 28}, {40, 30}, {44, 32},
-        {12, 20}, {16, 22}, {20, 24}, {24, 26}, {28, 28}, {32, 30}, {36, 32}, {40, 34},
-        {8, 22},  {12, 24}, {16, 26}, {20, 28}, {24, 30}, {28, 32}, {32, 34}, {36, 36},
-    }
+    -- Mapping for coordinate positions (A1, B1, C1... up to the size of the map)
+    -- Each step along a letter moves a node 4 right and 2 down; each step along a number moves it 4 left and 2 down. So any size of map follows
+    -- from the first node (A1) and the size, and the nodes of an 8 x 8 map are exactly where they always were.
+    local function nodePosition(number, letter) return 36 - 4 * (number - 1) + 4 * (letter - 1), 8 + 2 * (number - 1) + 2 * (letter - 1) end
 
     -- Every member's map is read, and a node is drawn as explored if ANY of them has explored it (players who join up share what they have
     -- found), once, on its own layer, row by row. For a single player this is just their own map, as it always was.
@@ -1522,17 +1536,18 @@ for _, party in ipairs(parties) do
     for row = 1, lastRow do
         for col = 1, lastCol do
             if exploredNodes[row] and exploredNodes[row][col] then
-                local node = coords[((row - 1) * 8) + col]  -- Map cell to correct coordinates
-                if node then
+                local nodeX, nodeY = nil, nil
+                if row <= mapSize and col <= mapSize then nodeX, nodeY = nodePosition(row, col) end  -- Map cell to correct coordinates
+                if nodeX then
                     -- Create a new layer for each explored node
                     local exploredLayer = newSprite:newLayer()
                     exploredLayer.name = "Explored " .. row .. col
                     exploredLayer.stackIndex = #newSprite.layers + 1  -- Put it on the topmost layer
 
                     -- Create a cel for the explored node on the new layer
-                    newSprite:newCel(exploredLayer, 1, exploredImageCel, Point(node[1], node[2]))
+                    newSprite:newCel(exploredLayer, 1, exploredImageCel, Point(nodeX, nodeY))
                 else
-                    reportOnce("A map has an explored node outside the 8 x 8 grid (row " .. row .. ", column " .. col .. "), so it is not drawn")
+                    reportOnce("A map has an explored node outside the " .. mapSize .. " x " .. mapSize .. " grid (row " .. row .. ", column " .. col .. "), so it is not drawn")
                 end
             end
         end
@@ -1547,23 +1562,17 @@ for _, party in ipairs(parties) do
         local column = string.upper(string.sub(reference, 1, 1))
         local row = tonumber(string.sub(reference, 2, 2))
 
-        if not row or row < 1 or row > 8 then
-            return nil, "Invalid row number. Must be between 1 and 8."
+        if not row or row < 1 or row > mapSize then
+            return nil, "Invalid row number. Must be between 1 and " .. mapSize .. "."
         end
 
         local columnNumber = string.byte(column) - string.byte("A") + 1
 
-        if columnNumber < 1 or columnNumber > 8 then
-            return nil, "Invalid column letter. Must be between A and H."
+        if columnNumber < 1 or columnNumber > mapSize then
+            return nil, "Invalid column letter. Must be between A and " .. string.char(string.byte("A") + mapSize - 1) .. "."
         end
 
-        local index = (row - 1) * 8 + columnNumber
-
-        if index < 1 or index > #coords then
-            return nil, "Coordinate reference out of range."
-        end
-
-        return coords[index][1], coords[index][2]
+        return nodePosition(row, columnNumber)
     end
     
     local x, y = getCoordinates(currentLocation)

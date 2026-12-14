@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-10f'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-10g'; // srp2-build-stamp
 /* ============================================================
    SRP2 Cycle Messages — generates the pre-cycle status message
    each player would receive, in BBCode, ready to paste.
@@ -115,6 +115,9 @@ function getRegionForLocation(locCode) {
   return state.regions.find(r => r.name.trim().toLowerCase() === tileType.toLowerCase()) || null;
 }
 
+// The name to show for a point of interest: its Display Name, or its Name if the sheet has no Display Name for it. The Name is what the location
+// grids' decoration image is matched against (and what the picture script looks for); the Display Name is only for the words people read.
+function poiDisplayName(poi) { return String((poi && (poi.displayName || poi.name)) || '').trim(); }
 function getPOIForLocation(locCode) {
   const grid = state.locations[locCode];
   if (!grid) return null;
@@ -241,7 +244,7 @@ makeSimpleUploadHandler('wincond-upload', winConditionFromRow, (rows) => { state
 
 function poiFromRow(o) {
   return {
-  id: num(o.ID, 0), name: o.Name || '', description: o.Description || '', action: o.Action || '',
+  id: num(o.ID, 0), name: o.Name || '', displayName: o['Display Name'] || '', description: o.Description || '', action: o.Action || '',
   actionDescription: o['Action description'] || '', notes: o.Notes || '', location: o.Location || '',
   type: o.Type || '', region: o.Region || '',
   };
@@ -448,13 +451,14 @@ function findActionRow(name) {
 function isEquipmentItem(item) { return !!item && ['weapon', 'armour', 'trinket'].includes(String(item.type || '').trim().toLowerCase()); }
 
 // ---------- The map, and moving ----------
-// The world map is columns A-H by rows 1-8 and does not wrap, so a player on an edge or corner has fewer than four ways to go. Direction names
+// The world map is columns A-I by rows 1-9 (MAP_LETTERS and MAP_ROWS below: change those two if it grows again) and does not wrap, so a player on an edge or corner has fewer than four ways to go. Direction names
 // follow the picture script: a letter going up (A to B) is SE, down (B to A) is NW; a number going up (1 to 2) is SW, down (2 to 1) is NE.
 // Returns null for a location that is not on the map, rather than guessing.
-const MAP_LETTERS = 'ABCDEFGH', MAP_ROWS = 8;
+const MAP_LETTERS = 'ABCDEFGHI', MAP_ROWS = 9;
+const MAP_NAME = MAP_LETTERS[0] + '1-' + MAP_LETTERS[MAP_LETTERS.length - 1] + MAP_ROWS;   // "A1-I9"
 function getMoveDirections(location) {
-  const m = /^([A-H])([1-8])$/i.exec(String(location == null ? '' : location).trim());
-  if (!m) return null;
+  const m = /^([A-Z])(\d{1,2})$/i.exec(String(location == null ? '' : location).trim());
+  if (!m || !MAP_LETTERS.includes(m[1].toUpperCase()) || Number(m[2]) < 1 || Number(m[2]) > MAP_ROWS) return null;
   const letter = MAP_LETTERS.indexOf(m[1].toUpperCase()) + 1, number = Number(m[2]);
   const directions = [];
   if (letter > 1) directions.push('NW');
@@ -478,7 +482,7 @@ const FLEE_DESCRIPTION = 'Travel to a new location at the end of the turn.';
 // Points of interest come from the location grids (the "locations" folder upload), so without them POI, Merchant and Soil are never met.
 const TRIGGER_KINDS = ['enemy', 'player', 'death', 'poi', 'merchant', 'soil'];
 function getTriggerKinds(row) { return String(row && row.trigger != null ? row.trigger : '').split(',').map(k => k.trim().toLowerCase()).filter(Boolean); }
-function isPoiName(kind) { return state.poi.some(p => String(p.name || '').trim().toLowerCase() === kind); }
+function isPoiName(kind) { return state.poi.some(p => String(p.name || '').trim().toLowerCase() === kind || poiDisplayName(p).toLowerCase() === kind); }
 // An action whose Trigger is "POI" can be limited to particular points of interest by a note in its Notes column: "Available at Throne 0-3",
 // "Available at Shrine of the Lord", "Available at A, B". A range ("Throne 0-3") covers every number in it. If none of the named places exists
 // in the POI sheet (a misspelling), the limit is ignored rather than hiding the action everywhere.
@@ -492,6 +496,15 @@ function poiLimitOf(row) {
   });
   return names.some(isPoiName) ? names : null;
 }
+// Is this point of interest one the action is limited to? A limit names points of interest by Name ("Throne 0-3") or by Display Name
+// ("Shrine of the Huntress", which is shared by the shrine before and after its offering, "... 1" and "... 2"). A limit that matches by Display Name
+// only counts for a point of interest whose own Action is this action: the shrine whose offering is already made (Action "-") is not offered it again.
+function poiAllowedFor(row, poi) {
+  const lim = poiLimitOf(row);
+  if (!lim) return true;
+  if (lim.includes(String(poi.name || '').trim().toLowerCase())) return true;
+  return lim.includes(poiDisplayName(poi).toLowerCase()) && String(poi.action || '').trim().toLowerCase() === String(row.name || '').trim().toLowerCase();
+}
 function actionTriggerMet(row, player, poi) {
   const kinds = getTriggerKinds(row);
   if (!kinds.length) return true;
@@ -501,12 +514,12 @@ function actionTriggerMet(row, player, poi) {
     enemy: others.some(isEnemyRow),
     player: others.some(c => !isEnemyRow(c)),
     death: isKO(player),
-    poi: !!poi && (() => { const lim = poiLimitOf(row); return !lim || lim.includes(String(poi.name || '').trim().toLowerCase()); })(),
+    poi: !!poi && poiAllowedFor(row, poi),
     merchant: !!poi && String(poi.action || '').trim().toLowerCase() === 'shop',
     soil: !!poi && /\bsoil\b/i.test(String(poi.name || '')),
   };
-  const poiName = poi ? String(poi.name || '').trim().toLowerCase() : '';
-  return kinds.some(k => TRIGGER_KINDS.includes(k) ? met[k] : poiName === k);
+  const poiNames = poi ? [String(poi.name || '').trim().toLowerCase(), poiDisplayName(poi).toLowerCase()] : [];
+  return kinds.some(k => TRIGGER_KINDS.includes(k) ? met[k] : poiNames.includes(k));
 }
 // True for an action that can only be offered where there is a point of interest, which cannot be known until location grids are loaded.
 function triggerNeedsPlace(row) { return getTriggerKinds(row).some(k => k === 'poi' || k === 'merchant' || k === 'soil' || isPoiName(k)); }
@@ -766,11 +779,11 @@ function buildCycleMessage(player, notes, opts) {
     const bookmark = isZombie ? '' : getBookmark(player);   // a Zombie cannot use Return
     if (bookmark) {   // a marked location to go back to, so Return is available (peace or combat)
       const returnRow = findActionRow('Return'); addAction('Return', returnRow ? returnRow.description : '', formatRoll(returnRow), returnRow);
-      if (!getMoveDirections(bookmark)) notes.push('Bookmark "' + bookmark + '" is not on the A1-H8 map. Return is still offered, as the combat helper would.');
+      if (!getMoveDirections(bookmark)) notes.push('Bookmark "' + bookmark + '" is not on the ' + MAP_NAME + ' map. Return is still offered, as the combat helper would.');
     }
     const directions = getMoveDirections(loc);
     if (directions) addAction(enemiesHere.length ? 'Flee' : 'Move', enemiesHere.length ? FLEE_DESCRIPTION : MOVE_DESCRIPTION, '', null, 'Select a direction: ' + directions.join(', '));
-    else notes.push('Location "' + loc + '" is not on the A1-H8 map, so no Move or Flee directions are given.');
+    else notes.push('Location "' + loc + '" is not on the ' + MAP_NAME + ' map, so no Move or Flee directions are given.');
   }
 
   // Inventory, with the action each item gives
