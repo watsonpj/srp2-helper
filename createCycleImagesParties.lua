@@ -48,9 +48,11 @@ local stationaryDirectionOrder = {"SE", "NW", "SW", "NE"}
 -- ".png") is the file drawn from the folder below, on the centre tile of every picture of that location, so Ball.png on D4 draws
 -- "Ball.png" in the folder below. A blank cell or none.png means nothing is drawn. A sprite missing from the folder is reported once per run.
 local locationsPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\locations\\"
--- The art is on a 161 x 121 canvas, with the figure itself about 81 x 82 in the middle of it, so the whole canvas is centred on the centre tile.
--- The folders are tried in order; the first is the main one, the second only catches art still in the old subfolder.
+-- The art is on a 161 x 121 canvas. It is the SAME image the location sheet already names in its decoration tile column, so it is drawn once, here, and
+-- the ordinary decoration pass skips that cell (otherwise it would be drawn twice). The folders are tried in order and the first that has the file
+-- is used: the decorations folder where every other decoration lives, then the lua testing folder, then the old "NPCs and POIs" subfolder.
 local centreSpritePaths = {
+    "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\decorations\\",
     "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\",
     "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\NPCs and POIs\\",
 }
@@ -349,7 +351,7 @@ local placement = {
     Player = { mode = "topLeft", nudge = {0, 0} },
     Enemy  = { mode = "feet", margin = 10, nudge = {0, 0} },
     Corpse = { mode = "topLeft", nudge = {0, 0} },
-    Centre = { mode = "centre", nudge = {0, 0} },   -- the canvas's centre goes on the tile's centre (the art is on a 161 x 121 canvas)
+    Centre = { mode = "centre", nudge = {-48, -25} },   -- ONLY the NPC / point of interest: the canvas's centre on the tile's centre, then 48 left and 25 up
 }
 local sizesSeen = {}                  -- for the summary at the end: kind -> "width x height" -> true
 
@@ -1043,40 +1045,58 @@ local function planCast(location, viewerName, viewerDirection)
     if centreName then
         local x, y = tilePoint(centreTile[1], centreTile[2])
         table.insert(cast, { kind = "Centre", name = centreName, x = x, y = y,
-            path = centreSpriteFile(centreName), missing = "Centre sprite not found: " })
+            path = centreSpriteFile(centreName), missing = "Centre sprite not found: ",
+            alsoTried = " (also looked in: " .. table.concat(centreSpritePaths, " ; ", 2) .. ")" })
     end
     return cast, taken
 end
 
--- Draws everyone on a layer of their own, back to front: whoever is lower in the picture (larger y) is nearer, so is drawn later and
--- sits in front. Ties go left to right, so the order never depends on anything but the positions.
-local function drawCast(newSprite, parentGroup, cast)
-    table.sort(cast, function(a, b)
+-- Everything above the ground tiles is drawn in ONE depth order, so that what is further back is covered by what is nearer: decorations, corpses, the NPC
+-- or point of interest, players and enemies together. The depth of a thing is the y of the tile it belongs to (a tile's point; the same for the
+-- decoration of a tile and for whoever stands on it), larger y being nearer. On the same tile a border decoration lies under a tile decoration, which lies
+-- under a corpse, which lies under whoever stands there. Ties go left to right, so the order never depends on anything but the positions.
+local drawRank = { DecorationBorder = 0, DecorationTile = 1, Corpse = 2 }   -- everything else (Player, Enemy, Centre) is 3
+local function drawScene(newSprite, parentGroup, items)
+    table.sort(items, function(a, b)
         if a.y ~= b.y then return a.y < b.y end
+        local ra, rb = drawRank[a.kind] or 3, drawRank[b.kind] or 3
+        if ra ~= rb then return ra < rb end
         if a.x ~= b.x then return a.x < b.x end
         if a.kind ~= b.kind then return a.kind < b.kind end
         return a.name < b.name
     end)
-    for _, member in ipairs(cast) do
-        if app.fs.isFile(member.path) then
-            local image, imageCel = loadImage(member.path)
-            local layer = createNamedLayer(newSprite, parentGroup, member.kind .. ": " .. member.name)
-            placeStandingImage(layer, imageCel, member.x, member.y, member.kind)
-            image:close()
+    for _, item in ipairs(items) do
+        if item.path and not app.fs.isFile(item.path) then
+            if item.kind == "Centre" then reportOnce(item.missing .. item.path .. (item.alsoTried or "")) else print(item.missing .. item.path) end
         else
-            if member.kind == "Centre" then reportOnce(member.missing .. member.path) else print(member.missing .. member.path) end
+            item.draw(createNamedLayer(newSprite, parentGroup, item.layerName))
         end
     end
 end
 
--- Corpses of defeated players: one generic sprite, once per corpse, on a layer of its own that is created first so that it lies beneath
--- everyone standing. Where they lie must not depend on who is looking, and the enemies move with the viewer, so corpses ignore the
--- enemies: they take the 16 corner tiles nobody stands on first, then any free player tile, then any other tile except the centre.
--- (Only in that last case could an enemy stand over one. Enemy corpses are not drawn.)
-local function drawCorpses(newSprite, parentGroup, location, taken)
+-- The players, enemies and the centre entity as scene items.
+local function castItems(cast)
+    local items = {}
+    for _, member in ipairs(cast) do
+        items[#items + 1] = { kind = member.kind, name = member.name, x = member.x, y = member.y, path = member.path, missing = member.missing, alsoTried = member.alsoTried,
+            layerName = member.kind .. ": " .. member.name,
+            draw = function(layer)
+                local image, imageCel = loadImage(member.path)
+                placeStandingImage(layer, imageCel, member.x, member.y, member.kind)
+                image:close()
+            end }
+    end
+    return items
+end
+
+-- Corpses of defeated players: one generic sprite, once per corpse. Where they lie must not depend on who is looking, and the enemies move with the
+-- viewer, so corpses ignore the enemies: they take the 16 corner tiles nobody stands on first, then any free player tile, then any other tile except
+-- the centre. (Only in that last case could an enemy stand over one. Enemy corpses are not drawn.) Returns the corpses as scene items.
+local function corpseItems(location, taken)
+    local items = {}
     local corpses = corpsesAtLocation[location] or {}
     if not corpsesEnabled or #corpses == 0 then
-        return
+        return items
     end
     local candidates, seen = {}, {}
     local function consider(row, col)
@@ -1094,21 +1114,23 @@ local function drawCorpses(newSprite, parentGroup, location, taken)
         for col = 0, gridWidth - 1 do consider(row, col) end
     end
 
-    local layer = createNamedLayer(newSprite, parentGroup, "Corpses")
-    local corpseSprite, corpseCel = loadImage(corpseSpritePath)
-    local drawn = 0
     for _, tile in ipairs(candidates) do
-        if drawn >= #corpses then
+        if #items >= #corpses then
             break
         end
         local x, y = tilePoint(tile[1], tile[2])
-        placeStandingImage(layer, corpseCel, x, y, "Corpse")
-        drawn = drawn + 1
+        items[#items + 1] = { kind = "Corpse", name = "Corpse " .. (#items + 1), x = x, y = y, path = corpseSpritePath,
+            missing = "Corpse sprite not found, so no corpses are drawn: ", layerName = "Corpses",
+            draw = function(layer)
+                local image, imageCel = loadImage(corpseSpritePath)
+                placeStandingImage(layer, imageCel, x, y, "Corpse")
+                image:close()
+            end }
     end
-    corpseSprite:close()
-    if drawn < #corpses then
-        reportOnce("No free tile for " .. (#corpses - drawn) .. " corpse(s) at " .. location .. ": not drawn")
+    if #items < #corpses then
+        reportOnce("No free tile for " .. (#corpses - #items) .. " corpse(s) at " .. location .. ": not drawn")
     end
+    return items
 end
 
 -- Iterate over the players and generate images based on their current location
@@ -1393,7 +1415,10 @@ for _, party in ipairs(parties) do
         return imageCache[path].image, imageCache[path].imageCel
     end
 
-    -- Place the tiles and decorations
+    -- Place the tiles. The ground tiles go down first, in the order of the sheet; the decorations are collected here and drawn afterwards, in depth
+    -- order together with the corpses, the NPC or point of interest, the players and the enemies (see drawScene).
+    local scene = {}
+    local centreName = centreEntityOf(currentLocation)
     for row = 1, #csvData do
         local rowData = csvData[row]
         local tileLabel = rowData[1]
@@ -1422,20 +1447,16 @@ for _, party in ipairs(parties) do
             placeImageOnLayer(layer, tileImageCel, x, y)
         end
         
-        -- Place the decoration border image if available
+        -- The decoration border and tile images, if there are any, wait in the scene. The depth of a tile is the y of its point (see tilePoint).
+        local depthX, depthY = x + 18, y + 11
         if hasImage(decorationBorderFile) then
-            local decorationLayerName = "Decoration Border " .. tileLabel
-            local decorationLayer = createNamedLayer(newSprite, parentGroup, decorationLayerName)
-            local decorationImage, decorationImageCel = getImage(decorationBorderImagePath)
-            placeImageOnLayer(decorationLayer, decorationImageCel, x, y)
+            scene[#scene + 1] = { kind = "DecorationBorder", name = tileLabel, x = depthX, y = depthY, layerName = "Decoration Border " .. tileLabel,
+                draw = function(layer) local _, decorationImageCel = getImage(decorationBorderImagePath); placeImageOnLayer(layer, decorationImageCel, x, y) end }
         end
-        
-        -- Place the decoration tile image if available
-        if hasImage(decorationTileFile) then
-            local decorationLayerName = "Decoration Tile " .. tileLabel
-            local decorationLayer = createNamedLayer(newSprite, parentGroup, decorationLayerName)
-            local decorationImage, decorationImageCel = getImage(decorationTileImagePath)
-            placeImageOnLayer(decorationLayer, decorationImageCel, x, y)
+        -- The decoration tile image of the centre tile is the NPC or point of interest, which is drawn once, as the "Centre" item, not here.
+        if hasImage(decorationTileFile) and not (centreName and trimmed(tileLabel):upper() == centreTileLabel) then
+            scene[#scene + 1] = { kind = "DecorationTile", name = tileLabel, x = depthX, y = depthY, layerName = "Decoration Tile " .. tileLabel,
+                draw = function(layer) local _, decorationImageCel = getImage(decorationTileImagePath); placeImageOnLayer(layer, decorationImageCel, x, y) end }
         end
     end
 
@@ -1448,8 +1469,9 @@ for _, party in ipairs(parties) do
         end
     end
     local cast, taken = planCast(currentLocation, playerName, viewerDirection)
-    drawCorpses(newSprite, parentGroup, currentLocation, taken)  -- first, so that they lie beneath everyone standing
-    drawCast(newSprite, parentGroup, cast)                       -- back to front
+    for _, item in ipairs(corpseItems(currentLocation, taken)) do scene[#scene + 1] = item end
+    for _, item in ipairs(castItems(cast)) do scene[#scene + 1] = item end
+    drawScene(newSprite, parentGroup, scene)                     -- back to front
 
     -- Add UI image layer
     local uiLayer = newSprite:newLayer()
@@ -1466,10 +1488,10 @@ for _, party in ipairs(parties) do
     end
 
     -- Cycle number
-    drawTextOnLayer(uiLayer, "Cycle " .. currentCycle, 222, 9, "centre")
+    drawTextOnLayer(uiLayer, "Cycle " .. currentCycle, 227, 9, "centre")   -- 5 further right than before, for the 9 x 9 minimap frame
 
     -- Location label
-    drawTextOnLayer(uiLayer, currentLocation, 34, 43, "centre")
+    drawTextOnLayer(uiLayer, currentLocation, 38, 49, "centre")   -- 4 right and 6 down from before, for the 9 x 9 minimap frame
 
     --------------------------------------------------------------------------------------------------------------------------------
 

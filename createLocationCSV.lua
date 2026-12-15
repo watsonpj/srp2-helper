@@ -606,6 +606,12 @@ for row = 0, gridHeight - 1 do
             end
         end 
         
+        -- D4 is the centre tile, where an NPC or point of interest goes (its name is typed into this cell afterwards: the cycle images and the
+        -- message page both read it). A random decoration there would be mistaken for one, so it starts empty.
+        if tileLabel == "D4" then
+            decorationTileImage = "none.png"
+        end
+
         -- Add row data to CSV data table
         --table.insert(csvData, {tileLabel, data.tileType, tileImagePath, decorationBorderImagePath, decorationTileImagePath})
         table.insert(csvData, {tileLabel, tileType, tileImagePath, decorationBorderImage, decorationTileImage})
