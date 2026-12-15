@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-15a'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-15b'; // srp2-build-stamp
 /* ============================================================
    SRP2 Cycle Messages — generates the pre-cycle status message
    each player would receive, in BBCode, ready to paste.
@@ -651,11 +651,14 @@ function buildCycleMessage(player, notes, opts) {
 
   // The NPC / point of interest at this location (one at most: it is read from the location grid's centre tile)
   const poi = getPOIForLocation(loc);
-  // Its Display Name (the Name when there is none) comes first, in bold, then its description: "[B]Throne[/B]: Surrounding it, ..." (the same pattern as
-  // the status lines). A point of interest with a name but no description shows just the name; one with neither shows nothing.
-  if (poi && (poi.description || poiDisplayName(poi))) {
+  // "There is a [B]Throne[/B] here. Surrounding it, ..." : the Display Name (the Name when there is none), with "an" before a name that starts with a
+  // vowel letter ("an Ancient Tree", "an Angler"), then the description. A name with no description gives just the first sentence; a point of interest
+  // with no name at all gives its description alone; one with neither gives nothing.
+  if (poi) {
     const poiName = poiDisplayName(poi);
-    msg += (poiName ? `[B]${poiName}[/B]` + (poi.description ? `: ${poi.description}` : '') : poi.description) + '\n\n';
+    const sentence = poiName ? `There is ${/^[aeiou]/i.test(poiName) ? 'an' : 'a'} [B]${poiName}[/B] here.` : '';
+    const text = [sentence, String(poi.description || '').trim()].filter(Boolean).join(' ');
+    if (text) msg += text + '\n\n';
   }
 
   // Status conditions, if any
