@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-10g'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-15a'; // srp2-build-stamp
 /* ============================================================
    SRP2 Cycle Messages — generates the pre-cycle status message
    each player would receive, in BBCode, ready to paste.
@@ -651,7 +651,12 @@ function buildCycleMessage(player, notes, opts) {
 
   // The NPC / point of interest at this location (one at most: it is read from the location grid's centre tile)
   const poi = getPOIForLocation(loc);
-  if (poi && poi.description) msg += `${poi.description}\n\n`;
+  // Its Display Name (the Name when there is none) comes first, in bold, then its description: "[B]Throne[/B]: Surrounding it, ..." (the same pattern as
+  // the status lines). A point of interest with a name but no description shows just the name; one with neither shows nothing.
+  if (poi && (poi.description || poiDisplayName(poi))) {
+    const poiName = poiDisplayName(poi);
+    msg += (poiName ? `[B]${poiName}[/B]` + (poi.description ? `: ${poi.description}` : '') : poi.description) + '\n\n';
+  }
 
   // Status conditions, if any
   const statusStart = msg.length;
