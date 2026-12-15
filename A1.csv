@@ -1,0 +1,50 @@
+TileLabel,TileType,TileImage,DecorationBorderImage,DecorationTileImage
+A1,River,no tile.png,none.png,none.png
+B1,River,blank c.png,tuber 1 c.png,none.png
+C1,River,blank b.png,none.png,none.png
+D1,River,blank a.png,none.png,none.png
+E1,River,blank b.png,none.png,none.png
+F1,River,blank c.png,tuber 4 b.png,none.png
+G1,River,no tile.png,none.png,none.png
+A2,River,blank c.png,tuber 4 c.png,none.png
+B2,River,blank a.png,none.png,none.png
+C2,River,river a.png,none.png,none.png
+D2,River,river d.png,none.png,none.png
+E2,River,river d.png,none.png,none.png
+F2,River,river c.png,none.png,none.png
+G2,River,blank c.png,none.png,none.png
+A3,River,blank b.png,none.png,none.png
+B3,River,blank a.png,none.png,none.png
+C3,River,blank a.png,none.png,none.png
+D3,River,blank a.png,none.png,none.png
+E3,River,river d.png,none.png,none.png
+F3,River,river c.png,none.png,none.png
+G3,River,blank b.png,none.png,none.png
+A4,River,blank a.png,none.png,none.png
+B4,River,blank a.png,none.png,none.png
+C4,River,river e.png,none.png,none.png
+D4,River,river a.png,none.png,Shrine of the Scholar 2.png
+E4,River,river d.png,none.png,none.png
+F4,River,river d.png,none.png,none.png
+G4,River,river a.png,none.png,none.png
+A5,River,blank b.png,none.png,none.png
+B5,River,river e.png,none.png,none.png
+C5,River,blank a.png,none.png,none.png
+D5,River,river d.png,none.png,none.png
+E5,River,river e.png,none.png,none.png
+F5,River,river d.png,none.png,none.png
+G5,River,blank b.png,none.png,none.png
+A6,River,blank c.png,none.png,river rock 4.png
+B6,Ocean,river f.png,none.png,none.png
+C6,Ocean,river f.png,none.png,river rock 1.png
+D6,Ocean,river f.png,none.png,none.png
+E6,Ocean,river f.png,none.png,none.png
+F6,Ocean,river i.png,none.png,river rock 2.png
+G6,River,blank c.png,none.png,none.png
+A7,River,no tile.png,none.png,river rock 2.png
+B7,River,blank c.png,none.png,none.png
+C7,River,blank b.png,none.png,none.png
+D7,Ocean,river i.png,none.png,river rock 3.png
+E7,River,blank b.png,none.png,none.png
+F7,River,blank c.png,none.png,river rock 1.png
+G7,River,no tile.png,none.png,none.png
