@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-15b'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-17a'; // srp2-build-stamp
 /* ============================================================
    SRP2 Cycle Messages — generates the pre-cycle status message
    each player would receive, in BBCode, ready to paste.
@@ -629,6 +629,9 @@ function lookupWinCondition(player, notes) {
 // for one player is built, exactly as it always was. 'shared' is everything about the place (the cycle, where you are, region, point of interest,
 // enemies, the other people, bodies and messages); 'personal' is what belongs to one player (their status conditions, actions, inventory and win
 // condition). Everyone in a party is left out of "other people here" and does not count as "someone else" for Loot.
+// A backslash followed by n typed into any sheet text (a description, a region, a status, a win condition, an item...) means a line break: it is never
+// printed as "\n" but starts a new line. It is applied to the finished message, so it works wherever the text came from.
+function lineBreaks(text) { return String(text).replace(/\\n/g, '\n'); }
 function buildCycleMessage(player, notes, opts) {
   notes = notes || [];
   const part = (opts && opts.part) || 'all';
@@ -819,7 +822,7 @@ function buildCycleMessage(player, notes, opts) {
     return out + msg.slice(pos);
   }
   if (part === 'personal') return personalRanges.map(([s, e]) => msg.slice(s, e)).join('');
-  return msg;
+  return lineBreaks(msg);
 }
 
 // The ONE place that decides what the output panel says AND whether Generate is available, so the two can never disagree
