@@ -781,7 +781,7 @@ function buildCycleMessage(player, notes, opts) {
   // which happens at the end of the turn. Directions are only those that exist from where the player stands. A defeated player has none.
   if (!isKO(player)) {
     if (!enemiesHere.length && !isZombie) {
-      ['Manage Inventory', 'Rest', 'Post'].forEach(standard => { const row = findActionRow(standard); addAction(standard, row ? row.description : '', formatRoll(row), row); });
+      ['Manage Inventory', 'Rest', 'Post Message'].forEach(standard => { const row = findActionRow(standard); addAction(standard, row ? row.description : '', formatRoll(row), row); });
       // Loot needs a corpse here and nobody else alive (no other player, no enemy), so there is nothing to stop you taking your time.
       // It is not in the Actions sheet, so its wording is here; a point of interest that offers Loot already is listed instead of it.
       const someoneElseAlive = state.characters.some(c => c !== player && !partyRows.includes(c) && c['Current location'] === loc && !isKO(c));
