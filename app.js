@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['app.js'] = '2026-12-17a'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['app.js'] = '2026-12-21a'; // srp2-build-stamp
 /* ============================================================
    SRP2 Session Ledger — app logic
    All state lives in memory (no localStorage), everything runs
@@ -759,16 +759,16 @@ function miscRequirements(a) {
 function getMiscBlocker(nameLower, attacker, target) {
   if (nameLower === 'revive') {
     if (!attacker) return 'No attacker selected.';
-    if (num(attacker['Current HP']) > 0) return `${attacker['Name']} isn't defeated — nothing to revive, and the item is kept.`;
+    if (num(attacker['Current HP']) > 0) return `${attacker['Name']} isn't defeated, so there is nothing to revive and the item is kept.`;
   }
   if (nameLower === 'sacrifice') {
     if (!attacker || !target) return 'Needs both an attacker and a target.';
     if (num(attacker['Current HP']) <= 0) return `${attacker['Name']} has no life left to give.`;
-    if (attacker === target) return `${attacker['Name']} can't sacrifice themselves for themselves — nothing happens.`;
+    if (attacker === target) return `${attacker['Name']} can't sacrifice themselves for themselves, so nothing happens.`;
     const cause = hasStatus(target, 'Parasite') ? 'Parasite' : (hasStatus(target, 'Vampire') ? 'Vampire' : null);
-    if (cause) return `${target['Name']}'s ${cause} status would negate the restoration — no sacrifice made.`;
+    if (cause) return `${target['Name']}'s ${cause} status would negate the restoration, so no sacrifice is made.`;
     const hp = num(target['Current HP']);
-    if (hp > 0 && hp >= effectiveMaxHP(target)) return `${target['Name']} is already at full health — no sacrifice made.`;
+    if (hp > 0 && hp >= effectiveMaxHP(target)) return `${target['Name']} is already at full health, so no sacrifice is made.`;
   }
   return null;
 }
@@ -789,7 +789,7 @@ function consumeOrBreakSourceItem(action, attacker) {
         return `${attacker['Name']} uses up their ${item.name}.`;
       }
     }
-    return `${attacker['Name']} used ${action.name}, but no ${item.name} was found in their inventory to remove — check their sheet.`;
+    return `${attacker['Name']} used ${action.name}, but no ${item.name} was found in their inventory to remove. Check their sheet.`;
   }
 
   if (/breaks after use/i.test(item.effect || '')) {
@@ -827,7 +827,7 @@ document.getElementById('sheet-upload').addEventListener('change', (e) => {
       // Write whatever worn gear and Blind should contribute into the bonus columns (once: the ledger remembers it).
       // Loading never raises Current HP, so converting a sheet heals nobody.
       state.characters.forEach(c => syncAppliedModifiers(c));
-      reportBonusChanges(bonusesBefore, 'Sheet loaded — gear and status bonuses applied');
+      reportBonusChanges(bonusesBefore, 'Sheet loaded: gear and status bonuses applied');
       state.attackerIdx = null;
       state.targetIdx = null;
       state.detailIdx = null;
@@ -903,7 +903,7 @@ document.getElementById('items-upload').addEventListener('change', (e) => {
       const bonusesBeforeItems = snapshotBonuses();
       state.characters.forEach(c => syncForcedStatus(c));
       state.characters.forEach(c => syncAppliedModifiers(c)); // a rebalanced item changes the bonus of everyone wearing it
-      reportBonusChanges(bonusesBeforeItems, 'Items sheet loaded — bonuses updated');
+      reportBonusChanges(bonusesBeforeItems, 'Items sheet loaded: bonuses updated');
       renderRoster();
       renderDetail();
       renderActionList();
@@ -1381,9 +1381,18 @@ function renderSingleDetail(idx) {
       <span class="k"></span>
       <button class="btn small" id="poison-tick-btn" type="button" style="justify-self:start;">Apply Poison tick (−1 HP)</button>
     </div>` : ''}
-    <div class="field-row">
+    <div class="field-row loc-row">
       <span class="k">Location</span>
-      <input type="text" data-key="Current location" value="${escapeAttr(c['Current location'] ?? '')}">
+      <div class="loc-pair">
+        <label class="loc-field"><span>Current</span><input type="text" data-key="Current location" value="${escapeAttr(c['Current location'] ?? '')}"></label>
+        <label class="loc-field"><span>Previous</span><input type="text" data-key="Previous location" value="${escapeAttr(c['Previous location'] ?? '')}"></label>
+      </div>
+    </div>
+    <div class="field-row loc-row">
+      <span class="k">Move</span>
+      <div class="loc-moves">
+        ${['NW','NE','SW','SE'].map(d => { const to = mapNeighbour(c['Current location'], d); return `<button type="button" class="btn small" data-move="${d}" ${to ? '' : 'disabled'} title="${to ? 'Move to ' + to : 'Off the map or no valid current location'}">${d}${to ? ' ' + to : ''}</button>`; }).join('')}
+      </div>
     </div>
 
     <div class="section-label">Equipment</div>
@@ -1418,6 +1427,9 @@ function renderSingleDetail(idx) {
     </div>` : ''}
   `;
 
+  body.querySelectorAll('button[data-move]').forEach(btn => {
+    btn.addEventListener('click', () => { moveCharacter(c, btn.dataset.move); renderDetail(); renderRoster(); renderActionList(); renderActionDetail(); });
+  });
   body.querySelectorAll('input[data-key], select[data-key]').forEach(el => {
     el.addEventListener('change', () => {
       const key = el.dataset.key;
@@ -1666,7 +1678,7 @@ function applyTransform(a, attacker) {
   // without updating the Actions sheet) must do nothing. It used to fall through to the
   // weapon swap below and quietly overwrite the attacker's real weapon with the bad name.
   if (!transformItem) {
-    return `"${a.transform}" isn't in the Items sheet, so nothing was changed — check the Transform cell for ${a.name}.`;
+    return `"${a.transform}" isn't in the Items sheet, so nothing was changed. Check the Transform cell for ${a.name}.`;
   }
 
   // Not every Transform means "turn into". For a non-weapon target it means "produce": the new
@@ -1713,7 +1725,7 @@ function rollAbilityEffect(a, attacker, target) {
   const raw = statusMatch[1];
   const statusName = EFFECT_STATUS_MAP[raw] || raw;
   if (isImmuneTo(target, statusName)) {
-    return `${target['Name']} is immune to ${statusName} — no effect.`;
+    return `${target['Name']} is immune to ${statusName}, so there is no effect.`;
   }
   if (confersStatus(a, statusName) || Math.random() < 0.5) {
     setStatus(target, statusName, true);
@@ -1750,6 +1762,19 @@ function applyRetaliation(target, attacker) {
   return notes;
 }
 
+// Moves a character one tile: the new tile becomes Current location and the old one becomes Previous location. Returns false (and changes nothing)
+// when the move is off the map or the current location is not a tile.
+function moveCharacter(c, direction) {
+  const to = mapNeighbour(c['Current location'], direction);
+  if (!to) return false;
+  c['Previous location'] = String(c['Current location']).trim().toUpperCase();
+  c['Current location'] = to;
+  return true;
+}
+
+// A heal's roll can be more than there was room for: "+5 HP (2 healed)" says how much of it actually went on. Nothing is added when all of it did.
+function healedSuffix(rolled, healed) { return healed === rolled ? '' : ` (${healed} healed)`; }
+
 function performAction(a, opts = {}) {
   state.turn += 1;
   const attacker = state.characters[state.attackerIdx];
@@ -1766,7 +1791,9 @@ function performAction(a, opts = {}) {
     const itemNote = blocker ? null : consumeOrBreakSourceItem(a, attacker);
     let resultLine = blocker || (a.type === 'StatusClear' ? 'Status effects cleared.' : '');
     let cureNote = '';
-    let bookmarkNote = '';
+    let bookmarkNote = '';   // a change to the bookmark (marked, cleared)
+    let invNote = '';        // a change to an inventory (a pickpocketed item that could not be carried)
+    let plainNote = '';      // anything else worth saying
     let effectNote = '';
     let miscCls = 'info';
     let infoLines = null;
@@ -1807,14 +1834,14 @@ function performAction(a, opts = {}) {
             if (emptySlot) {
               attacker[emptySlot] = stolenName;
             } else {
-              bookmarkNote = `${attacker['Name']}'s inventory is full — the ${stolenName} couldn't be carried.`;
+              invNote = `${attacker['Name']}'s inventory is full, so the ${stolenName} couldn't be carried.`;
             }
           }
         }
       }
     } else if (nameLower === 'mark location' && attacker) {
       attacker['Bookmark'] = attacker['Current location'] || '';
-      bookmarkNote = `${attacker['Name']} marks ${attacker['Bookmark'] || 'this location'} — Return is now available.`;
+      bookmarkNote = `${attacker['Name']} marks ${attacker['Bookmark'] || 'this location'}. Return is now available.`;
     } else if (nameLower === 'return' && attacker) {
       const dest = attacker['Bookmark'] || '';
       if (hasBookmark(attacker)) {
@@ -1828,9 +1855,9 @@ function performAction(a, opts = {}) {
     } else if (nameLower === 'unstable magick' && attacker) {
       const pool = state.actions.filter(x => x.id >= 18 && x.id <= 54);
       const chosen = pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
-      bookmarkNote = chosen
+      plainNote = chosen
         ? `${attacker['Name']} channels a random spell: ${chosen.name}!`
-        : `${attacker['Name']}'s spell fizzles — no eligible spell found.`;
+        : `${attacker['Name']}'s spell fizzles because no eligible spell was found.`;
       if (chosen) {
         // Resolved as its own separate ledger entry right after this one, with its own
         // dice/effects/everything — but its Transform (if it has one) is suppressed, so
@@ -1905,7 +1932,7 @@ function performAction(a, opts = {}) {
       });
       if (blocked.length && !cleared.length) {
         resultLine = 'Cure failed.';
-        cureNote = `${target['Name']}'s ${blocked.join(', ')} status is forced by their armour — can't be removed while it's equipped.`;
+        cureNote = `${target['Name']}'s ${blocked.join(', ')} status is forced by their armour, so it can't be removed while it's equipped.`;
       } else if (!cleared.length) {
         resultLine = `${target['Name']} had nothing to cure.`;
       } else {
@@ -1919,14 +1946,15 @@ function performAction(a, opts = {}) {
     const isSelfBuff = a.type === 'Miscellaneous' && /^BuffAB/i.test(a.effect || '');
     addLogEntry({
       cls: miscCls,
-      atk: attacker ? attacker['Name'] : '—',
+      atk: attacker ? attacker['Name'] : 'Nobody',
       action: a.name,
       tgt: target && !isSelfBuff ? target['Name'] : null,
       rollLine: '',
       resultLine,
-      transform: transformNote,
       infoLines,
-      note: [cureNote, bookmarkNote, effectNote, a.effect && !/^(Status|BuffAB)/i.test(a.effect) ? `Effect: ${a.effect}` : '', itemNote].filter(Boolean).join(' — '),
+      inventoryLines: [itemNote, transformNote, invNote],   // blue: what is used up, then what is received
+      changeLines: [bookmarkNote, effectNote],              // purple: a change to a stat, a status, HP or the bookmark
+      note: [cureNote, plainNote, a.effect && !/^(Status|BuffAB)/i.test(a.effect) ? `Effect: ${a.effect}` : ''].filter(Boolean).join(' '),
     });
     renderRoster(); renderDetail(); renderActionList(); renderActionDetail();
     return;
@@ -1980,6 +2008,8 @@ function performAction(a, opts = {}) {
   if (a.name.trim().toLowerCase() === 'cursed magick' && rolls.length && rolls[0] < 0) {
     const healAmount = Math.abs(rolls[0]);
     let healNote = '';
+    let misfireChange = '';
+    let healedBy = healAmount;
     let finalHeal = healAmount;
     if (target && (hasStatus(target, 'Parasite') || hasStatus(target, 'Vampire'))) {
       const cause = hasStatus(target, 'Parasite') ? 'Parasite' : 'Vampire';
@@ -1990,20 +2020,21 @@ function performAction(a, opts = {}) {
       const prevHP = num(target['Current HP']);
       const newHP = clamp(prevHP + finalHeal, 0, effectiveMaxHP(target) || finalHeal);
       target['Current HP'] = String(newHP);
-      const reviveNote = checkDefeatOrRevive(target, prevHP);
-      if (reviveNote) healNote = [healNote, reviveNote].filter(Boolean).join(' ');
+      healedBy = Math.max(0, newHP - prevHP);
+      misfireChange = checkDefeatOrRevive(target, prevHP) || '';
     }
     const misfireTransformNote = opts.skipTransform ? null : applyTransform(a, attacker);
     const misfireItemNote = consumeOrBreakSourceItem(a, attacker);
     addLogEntry({
       cls: 'heal',
-      atk: attacker ? attacker['Name'] : '—',
+      atk: attacker ? attacker['Name'] : 'Nobody',
       action: a.name,
-      tgt: target ? target['Name'] : '—',
-      rollLine: `1 × [${min}–${max}] → [${rolls[0]}]   (misfire — negative roll heals instead of harming)`,
-      resultLine: `+${finalHeal} HP`,
-      transform: misfireTransformNote,
-      note: [healNote, misfireItemNote].filter(Boolean).join(' — '),
+      tgt: target ? target['Name'] : null,
+      rollLine: `1 × [${min}–${max}] → [${rolls[0]}]   (misfire: a negative roll heals instead of harming)`,
+      resultLine: `+${finalHeal} HP` + healedSuffix(finalHeal, healedBy),
+      inventoryLines: [misfireItemNote, misfireTransformNote],
+      changeLines: [misfireChange],
+      note: healNote,
     });
     renderRoster(); renderDetail(); renderActionList(); renderActionDetail();
     return;
@@ -2048,15 +2079,17 @@ function performAction(a, opts = {}) {
     const atkEffects = getEquippedEffects(attacker);
     if (atkEffects.doubleVsUndead && isUndead(target)) {
       total *= 2;
-      undeadNote = `${target['Name']} is undead — Ferryman's Lantern doubles the damage.`;
+      undeadNote = `${target['Name']} is undead, so Ferryman's Lantern doubles the damage.`;
     }
     total += outgoingBonus;
   }
 
   let resultLine, cls, note = armourNote;
+  const changeNotes = [];   // changes the action caused (defeat, revive, status cleared, HP cost), shown as their own purple lines
   if (isHeal) {
     cls = 'heal';
     let healNegatedNote = '';
+    let healedBy = total;
     if (target && (hasStatus(target, 'Parasite') || hasStatus(target, 'Vampire'))) {
       const cause = hasStatus(target, 'Parasite') ? 'Parasite' : 'Vampire';
       healNegatedNote = `${target['Name']}'s ${cause} status negates the healing.`;
@@ -2066,8 +2099,9 @@ function performAction(a, opts = {}) {
       const prevHP = num(target['Current HP']);
       const newHP = clamp(prevHP + total, 0, effectiveMaxHP(target) || total);
       target['Current HP'] = String(newHP);
+      healedBy = Math.max(0, newHP - prevHP);
       const reviveNote = checkDefeatOrRevive(target, prevHP);
-      if (reviveNote) healNegatedNote = [healNegatedNote, reviveNote].filter(Boolean).join(' ');
+      if (reviveNote) changeNotes.push(reviveNote);
     }
     // Rest is now a proper HealRange roll (1 HP, guaranteed), but it also clears
     // Poison on whoever's resting — matching "until player rests" from the rules,
@@ -2075,9 +2109,9 @@ function performAction(a, opts = {}) {
     // old no-roll one now that Rest actually rolls dice.
     if (a.name.trim().toLowerCase() === 'rest' && attacker && hasStatus(attacker, 'Poison')) {
       setStatus(attacker, 'Poison', false);
-      healNegatedNote = [healNegatedNote, `${attacker['Name']}'s Poison clears after resting.`].filter(Boolean).join(' ');
+      changeNotes.push(`${attacker['Name']}'s Poison clears after resting.`);
     }
-    resultLine = `+${total} HP`;
+    resultLine = `+${total} HP` + healedSuffix(total, healedBy);
     note = healNegatedNote;
   } else {
     cls = 'dmg';
@@ -2086,7 +2120,7 @@ function performAction(a, opts = {}) {
       const newHP = Math.max(0, prevHP - total);
       target['Current HP'] = String(newHP);
       const defeatNote = checkDefeatOrRevive(target, prevHP);
-      if (defeatNote) note += (note ? ' ' : '') + defeatNote;
+      if (defeatNote) changeNotes.push(defeatNote);
     }
     resultLine = `−${total} HP`;
     if (attacker && hasStatus(attacker, 'Vampire')) {
@@ -2097,7 +2131,8 @@ function performAction(a, opts = {}) {
       if (vampReviveNote) outgoingNotes.push(vampReviveNote);
     }
   }
-  note = [note, undeadNote, ...outgoingNotes].filter(Boolean).join(' ');
+  note = [note, undeadNote].filter(Boolean).join(' ');
+  changeNotes.push(...outgoingNotes);
 
   // Passive retaliation from the target's own armour (Thorned Breastplate, Molten Armour, etc.)
   const retaliationNotes = isDamageType ? applyRetaliation(target, attacker) : [];
@@ -2130,14 +2165,15 @@ function performAction(a, opts = {}) {
 
   addLogEntry({
     cls,
-    atk: attacker ? attacker['Name'] : '—',
+    atk: attacker ? attacker['Name'] : 'Nobody',
     action: a.name,
-    tgt: target ? target['Name'] : '—',
+    tgt: target ? target['Name'] : null,
     rollLine,
     rollLines,
     resultLine,
-    transform: transformNote,
-    note: [note, ...retaliationNotes, effectNote, itemNote].filter(Boolean).join(' — '),
+    inventoryLines: [itemNote, transformNote],
+    changeLines: [...changeNotes, ...retaliationNotes, effectNote],
+    note,
   });
 
   renderRoster();
@@ -2146,8 +2182,20 @@ function performAction(a, opts = {}) {
   renderActionDetail();
 }
 
-function addLogEntry(entry) {
-  const atk = entry.atk || '—';
+// Every ledger line is plain forum text: no em dashes, curly quotes or arrows (forumText, in data.js); empty lines are dropped. The kinds of line:
+//   title (bold: who does what), roll lines (small grey), result (bold, green heal / red damage), info lines (italic),
+//   inventoryLines (blue italic, each on its own line: an item used up, received or lost),
+//   changeLines (purple italic, each on its own line: a stat, status, HP or location change), note (italic: anything else)
+function cleanLines(lines) { return (lines || []).map(l => forumText(l).trim()).filter(Boolean); }
+function addLogEntry(raw) {
+  const entry = { ...raw };
+  ['atk', 'tgt', 'action', 'customTitle', 'rollLine', 'resultLine', 'note'].forEach(k => { if (typeof entry[k] === 'string') entry[k] = forumText(entry[k]); });
+  if (entry.rollLines) entry.rollLines = cleanLines(entry.rollLines);
+  entry.infoLines = cleanLines(entry.infoLines);
+  entry.inventoryLines = cleanLines([...(entry.inventoryLines || []), entry.transform]);   // "transform" is the older name for an item received
+  entry.changeLines = cleanLines(entry.changeLines);
+  delete entry.transform;
+  const atk = entry.atk || 'Nobody';
   const action = entry.action || '';
   const tgt = entry.tgt;
   const title = entry.customTitle || `${atk} uses ${action}${tgt ? ' on ' + tgt : ''}`;
@@ -2172,6 +2220,7 @@ function addLogEntry(entry) {
 // weapon/item transform always in its own fixed style (regardless of whether
 // it was the only thing that happened, like Reload, or a side-effect of an
 // attack, like Chain Lash — same style either way), and any other note in italics.
+const INVENTORY_COLOR = '#6f93c9', CHANGE_COLOR = '#8a63c7';   // blue: items; purple: stats, statuses, HP, location
 function toBBCode(e) {
   const lines = [e.bbTitle];
   if (e.rollLines) {
@@ -2183,8 +2232,9 @@ function toBBCode(e) {
     const color = e.cls === 'heal' ? '#2e7d4f' : (e.cls === 'dmg' ? '#b0362b' : null);
     lines.push(color ? `[b][color=${color}]${e.resultLine}[/color][/b]` : `[b]${e.resultLine}[/b]`);
   }
-  if (e.infoLines) e.infoLines.forEach(l => lines.push(`[i]${l}[/i]`));
-  if (e.transform) lines.push(`[i][color=#6f93c9]${e.transform}[/color][/i]`);
+  (e.infoLines || []).forEach(l => lines.push(`[i]${l}[/i]`));
+  (e.inventoryLines || []).forEach(l => lines.push(`[i][color=${INVENTORY_COLOR}]${l}[/color][/i]`));
+  (e.changeLines || []).forEach(l => lines.push(`[i][color=${CHANGE_COLOR}]${l}[/color][/i]`));
   if (e.note) lines.push(`[i]${e.note}[/i]`);
   return lines.join('\n');
 }
@@ -2226,8 +2276,9 @@ function renderLedger() {
       </div>
       ${e.rollLines ? e.rollLines.map(l => `<div class="ledger-roll">${escapeHtml(l)}</div>`).join('') : (e.rollLine ? `<div class="ledger-roll">${escapeHtml(e.rollLine)}</div>` : '')}
       ${e.resultLine ? `<div class="ledger-result ${e.cls}">${escapeHtml(e.resultLine)}</div>` : ''}
-      ${e.infoLines ? `<div class="ledger-info">${e.infoLines.map(l => escapeHtml(l)).join('<br>')}</div>` : ''}
-      ${e.transform ? `<div class="ledger-transform">${escapeHtml(e.transform)}</div>` : ''}
+      ${e.infoLines && e.infoLines.length ? `<div class="ledger-info">${e.infoLines.map(l => escapeHtml(l)).join('<br>')}</div>` : ''}
+      ${(e.inventoryLines || []).map(l => `<div class="ledger-transform">${escapeHtml(l)}</div>`).join('')}
+      ${(e.changeLines || []).map(l => `<div class="ledger-change">${escapeHtml(l)}</div>`).join('')}
       ${e.note ? `<div class="ledger-note">${escapeHtml(e.note)}</div>` : ''}
       <div class="ledger-actions">
         <button class="copy-btn" type="button" data-id="${e.id}">Copy for forum</button>

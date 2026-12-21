@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-17a'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-21a'; // srp2-build-stamp
 /* ============================================================
    SRP2 Cycle Messages — generates the pre-cycle status message
    each player would receive, in BBCode, ready to paste.
@@ -451,21 +451,13 @@ function findActionRow(name) {
 function isEquipmentItem(item) { return !!item && ['weapon', 'armour', 'trinket'].includes(String(item.type || '').trim().toLowerCase()); }
 
 // ---------- The map, and moving ----------
-// The world map is columns A-I by rows 1-9 (MAP_LETTERS and MAP_ROWS below: change those two if it grows again) and does not wrap, so a player on an edge or corner has fewer than four ways to go. Direction names
+// The world map (see MAP_LETTERS and MAP_ROWS in data.js) does not wrap, so a player on an edge or corner has fewer than four ways to go. Direction names
 // follow the picture script: a letter going up (A to B) is SE, down (B to A) is NW; a number going up (1 to 2) is SW, down (2 to 1) is NE.
 // Returns null for a location that is not on the map, rather than guessing.
-const MAP_LETTERS = 'ABCDEFGHI', MAP_ROWS = 9;
-const MAP_NAME = MAP_LETTERS[0] + '1-' + MAP_LETTERS[MAP_LETTERS.length - 1] + MAP_ROWS;   // "A1-I9"
+// (MAP_LETTERS, MAP_ROWS, MAP_NAME and mapNeighbour are in data.js, shared with the combat helper's move buttons.)
 function getMoveDirections(location) {
-  const m = /^([A-Z])(\d{1,2})$/i.exec(String(location == null ? '' : location).trim());
-  if (!m || !MAP_LETTERS.includes(m[1].toUpperCase()) || Number(m[2]) < 1 || Number(m[2]) > MAP_ROWS) return null;
-  const letter = MAP_LETTERS.indexOf(m[1].toUpperCase()) + 1, number = Number(m[2]);
-  const directions = [];
-  if (letter > 1) directions.push('NW');
-  if (number > 1) directions.push('NE');
-  if (number < MAP_ROWS) directions.push('SW');
-  if (letter < MAP_LETTERS.length) directions.push('SE');
-  return directions;
+  if (mapNeighbour(location, 'SE') === null && mapNeighbour(location, 'NW') === null && mapNeighbour(location, 'NE') === null && mapNeighbour(location, 'SW') === null) return null;
+  return ['NW', 'NE', 'SW', 'SE'].filter(d => mapNeighbour(location, d) !== null);
 }
 const MOVE_DESCRIPTION = 'Travel to a new location.';
 const FLEE_DESCRIPTION = 'Travel to a new location at the end of the turn.';
@@ -558,6 +550,9 @@ function describeCorpse(c) {
   return t;
 }
 const LOOT_DESCRIPTION = 'Take items of your choosing from a corpse.';
+// Actions that end your turn, last in the list, in this order (Move or Flee final). Add a name here (lower case) to treat another action the same way.
+const TURN_ENDING_ACTIONS = ['rest', 'return', 'teleport', 'soar', 'touch link', 'flee', 'move'];
+const WRITE_MESSAGE_NAME = 'Write Message', WRITE_MESSAGE_DESCRIPTION = 'Leave a message at this location.';
 
 // ---------- Choosing a target ----------
 // An action takes a target when its description speaks of one. The Actions sheet is written that way: every attack, Heal, Cure, Sacrifice,
@@ -632,6 +627,8 @@ function lookupWinCondition(player, notes) {
 // A backslash followed by n typed into any sheet text (a description, a region, a status, a win condition, an item...) means a line break: it is never
 // printed as "\n" but starts a new line. It is applied to the finished message, so it works wherever the text came from.
 function lineBreaks(text) { return String(text).replace(/\\n/g, '\n'); }
+// What leaves the generator: sheet "\n" become line breaks, and fancy punctuation (em dashes, curly quotes...) becomes plain (forumText, in data.js).
+function finishMessage(text) { return forumText(lineBreaks(text)); }
 function buildCycleMessage(player, notes, opts) {
   notes = notes || [];
   const part = (opts && opts.part) || 'all';
@@ -741,6 +738,8 @@ function buildCycleMessage(player, notes, opts) {
   msg += '[B]Actions[/B]\n';
   const seen = new Set();
   const leftOutNoGrids = [];   // actions that need a point of interest and could not be checked because no location grids are loaded
+  // Actions that end the turn always come last, in this order, whatever the order they were found in (everything else keeps the order it was found in).
+  const actionBlocks = [];
   const addAction = (name, description, roll, row, prompt) => {
     if (!name || seen.has(name)) return;
     if (!actionTriggerMet(row, player, poi)) {   // its Trigger is not met here (an attack with no one to attack, Pickpocket with no other player...)
@@ -750,11 +749,17 @@ function buildCycleMessage(player, notes, opts) {
     const targets = getTargetNames(player, row);
     if (isAttackRow(row) && !targets.length) return;   // an attack with nobody to hit is not offered (alone, you cannot attack yourself)
     seen.add(name);
-    msg += `[${name}]` + (description ? ` - ${description}` : '') + (roll ? ` ${roll}` : '') + '\n';
+    let block = `[${name}]` + (description ? ` - ${description}` : '') + (roll ? ` ${roll}` : '') + '\n';
     // An action that needs a choice is followed by it, in italics on the next line: a direction for Move and Flee, or a target, naming
     // everyone who can be picked, for an action whose description speaks of one
-    if (prompt) msg += `[I]${prompt}[/I]\n`;
-    else if (targets.length && actionNeedsTarget(description)) msg += `[I]Select a target: ${targets.join(', ')}[/I]\n`;
+    if (prompt) block += `[I]${prompt}[/I]\n`;
+    else if (targets.length && actionNeedsTarget(description)) block += `[I]Select a target: ${targets.join(', ')}[/I]\n`;
+    actionBlocks.push({ name, block });
+  };
+  const flushActions = () => {
+    const rank = (b) => { const i = TURN_ENDING_ACTIONS.indexOf(b.name.trim().toLowerCase()); return i < 0 ? -1 : i; };
+    const ordered = actionBlocks.map((b, i) => ({ b, i, r: rank(b) })).sort((x, y) => (x.r < 0 ? -1 : x.r) - (y.r < 0 ? -1 : y.r) || x.i - y.i);
+    ordered.forEach(x => { msg += x.b.block; });
   };
   // Zombie: "can only move or attack", and attacks are replaced with Zombie Bite, so a Zombie is offered that and Move or Flee and nothing else.
   // Vampire: adds Vampire Bite to the list of abilities, on top of everything else.
@@ -777,11 +782,14 @@ function buildCycleMessage(player, notes, opts) {
     }
   }
   if (leftOutNoGrids.length) notes.push([...new Set(leftOutNoGrids)].join(', ') + ' ' + (new Set(leftOutNoGrids).size > 1 ? 'need' : 'needs') + ' a point of interest at this location, but no location grids are loaded, so ' + (new Set(leftOutNoGrids).size > 1 ? 'they are' : 'it is') + ' left out.');
-  // The standard actions. With nothing to fight everyone has Manage Inventory, Rest,  and Move; with enemies here there is only Flee,
+  // The standard actions. With nothing to fight everyone has Manage Inventory, Rest, Write Message and Move; with enemies here there is only Flee,
   // which happens at the end of the turn. Directions are only those that exist from where the player stands. A defeated player has none.
   if (!isKO(player)) {
     if (!enemiesHere.length && !isZombie) {
-      ['Manage Inventory', 'Rest', 'Post Message'].forEach(standard => { const row = findActionRow(standard); addAction(standard, row ? row.description : '', formatRoll(row), row); });
+      ['Manage Inventory', 'Rest'].forEach(standard => { const row = findActionRow(standard); addAction(standard, row ? row.description : '', formatRoll(row), row); });
+      // "[Post]" is a tag on the forum, so this action is called Write Message. The name is fixed here; a sheet that still says "Post" is read for its description.
+      const writeRow = findActionRow(WRITE_MESSAGE_NAME) || findActionRow('Post');
+      addAction(WRITE_MESSAGE_NAME, writeRow && writeRow.description ? writeRow.description : WRITE_MESSAGE_DESCRIPTION, formatRoll(writeRow), writeRow);
       // Loot needs a corpse here and nobody else alive (no other player, no enemy), so there is nothing to stop you taking your time.
       // It is not in the Actions sheet, so its wording is here; a point of interest that offers Loot already is listed instead of it.
       const someoneElseAlive = state.characters.some(c => c !== player && !partyRows.includes(c) && c['Current location'] === loc && !isKO(c));
@@ -797,8 +805,14 @@ function buildCycleMessage(player, notes, opts) {
     else notes.push('Location "' + loc + '" is not on the ' + MAP_NAME + ' map, so no Move or Flee directions are given.');
   }
 
-  // Inventory, with the action each item gives
-  msg += '\n[spoiler=Inventory]';
+  flushActions();
+
+  // What is equipped, then the inventory, each in a spoiler with the action each item gives
+  msg += '\n[spoiler=Equipped]';
+  const worn = ['Equipped weapon', 'Equipped armour', 'Equipped trinket'].map(k => player[k]).filter(isRealItemName).map(n => String(n).trim());
+  if (worn.length) worn.forEach(name => { msg += '\n' + renderItem(name, true); });
+  else msg += '\n  None\n';
+  msg += '[/spoiler]\n[spoiler=Inventory]';
   const invItems = [];
   for (let i = 1; i <= 6; i++) {
     const raw = player[`Inventory slot ${i}`];
@@ -819,10 +833,10 @@ function buildCycleMessage(player, notes, opts) {
   if (part === 'shared') {          // everything except what belongs to one player
     let out = '', pos = 0;
     personalRanges.forEach(([s, e]) => { out += msg.slice(pos, s); pos = e; });
-    return out + msg.slice(pos);
+    return finishMessage(out + msg.slice(pos));
   }
-  if (part === 'personal') return personalRanges.map(([s, e]) => msg.slice(s, e)).join('');
-  return lineBreaks(msg);
+  if (part === 'personal') return finishMessage(personalRanges.map(([s, e]) => msg.slice(s, e)).join(''));
+  return finishMessage(msg);
 }
 
 // The ONE place that decides what the output panel says AND whether Generate is available, so the two can never disagree
