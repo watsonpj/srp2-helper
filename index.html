@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="srp2-build" content="2026-12-21a">
+<meta name="srp2-build" content="2026-12-22a">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SRP2 — Session Ledger</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -285,6 +285,9 @@
   .status-check.active{color:var(--text);background:var(--surface-2);border-color:var(--gold-dim);}
   .status-check input[type="checkbox"]{width:auto;flex-shrink:0;accent-color:var(--gold);}
   .forced-tag{font-size:9px;color:var(--red);text-transform:uppercase;letter-spacing:0.04em;margin-left:auto;}
+  .cycle-field{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);}
+  .cycle-field input{width:64px;font-size:12px;padding:5px 7px;}
+  .drop-summary{margin:6px 0;white-space:pre-wrap;}
   .loc-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
   .loc-field{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted);}
   .loc-field input{flex:1;min-width:0;}
@@ -530,6 +533,7 @@
     <input type="file" id="bestiary-upload" accept=".csv">
     <label class="btn file-label" for="statuses-upload">Upload custom statuses CSV</label>
     <input type="file" id="statuses-upload" accept=".csv">
+    <label class="cycle-field" title="Sets the cycle for every character in the sheet">Cycle <input type="number" id="cycle-input" min="0" step="1" disabled></label>
     <button id="export-btn" class="btn" disabled>Export updated CSV</button>
   </div>
 </header>
@@ -644,7 +648,7 @@
   })();
 </script>
 <!-- srp2-build-check:end -->
-<script src="data.js?v=2026-12-21a"></script>
-<script src="app.js?v=2026-12-21a"></script>
+<script src="data.js?v=2026-12-22a"></script>
+<script src="app.js?v=2026-12-22a"></script>
 </body>
 </html>

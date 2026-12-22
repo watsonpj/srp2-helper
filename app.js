@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['app.js'] = '2026-12-21a'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['app.js'] = '2026-12-22a'; // srp2-build-stamp
 /* ============================================================
    SRP2 Session Ledger — app logic
    All state lives in memory (no localStorage), everything runs
@@ -219,12 +219,12 @@ function getEquipmentStatBonus(character) {
 const STAT_FIELD_TO_KEY = { 'Attack Bonus': 'attack', 'Defence Bonus': 'defence', 'Speed Bonus': 'speed' };
 
 // Status-driven stat modifiers (as opposed to gear-driven ones, above). Only
-// Blind's Attack Bonus penalty is implemented here (now -2, per the updated
-// Statuses sheet) — Frozen's Speed penalty is deliberately skipped since
-// Speed only affects turn order, which is handled outside this tool.
+// Blind's Attack Bonus penalty (-2) and Frozen's Speed Bonus penalty (-1), per the Statuses
+// sheet. Like gear, they are written into the bonus columns so the cycle pictures show them.
 function getStatusStatBonus(character) {
   const out = { attack: 0, defence: 0, speed: 0 };
   if (hasStatus(character, 'Blind')) out.attack -= 2;
+  if (hasStatus(character, 'Frozen')) out.speed -= 1;
   return out;
 }
 
@@ -640,7 +640,7 @@ document.getElementById('randomize-ability-btn').addEventListener('click', () =>
   const attacker = state.characters[state.attackerIdx];
   if (!attacker || !attacker.__mob || attacker.__abilities.length < 2) return;
   const pick = attacker.__abilities[Math.floor(Math.random() * attacker.__abilities.length)];
-  document.getElementById('ability-randomizer-result').textContent = `→ ${pick}`;
+  document.getElementById('ability-randomizer-result').textContent = `-> ${pick}`;
 });
 
 document.getElementById('bestiary-search').addEventListener('input', (e) => {
@@ -785,7 +785,7 @@ function consumeOrBreakSourceItem(action, attacker) {
   if (item.type === 'Consumable') {
     for (const slot of INVENTORY_SLOT_KEYS) {
       if ((attacker[slot] || '').trim().toLowerCase() === item.name.trim().toLowerCase()) {
-        attacker[slot] = '';
+        attacker[slot] = 'None';   // "None", never blank: the cycle picture script draws a blank slot as a missing file
         return `${attacker['Name']} uses up their ${item.name}.`;
       }
     }
@@ -1001,7 +1001,22 @@ document.getElementById('clear-log-btn').addEventListener('click', () => {
 });
 
 // ---------- Roster rendering ----------
+// The Cycle field in the header: shows the cycle every character is on, and setting it sets it for EVERY character, so the exported sheet is one cycle.
+function syncCycleInput() {
+  const input = document.getElementById('cycle-input');
+  if (!input || document.activeElement === input) return;
+  const first = state.characters.find(c => String(c['Cycle'] == null ? '' : c['Cycle']).trim() !== '');
+  input.value = first ? String(first['Cycle']).trim() : '';
+  input.disabled = !state.characters.length;
+}
+function setCycleForAll(value) {
+  if (!state.headers.includes('Cycle')) state.headers.push('Cycle');
+  state.characters.forEach(c => { c['Cycle'] = String(value).trim(); });
+}
+document.getElementById('cycle-input').addEventListener('change', (ev) => { setCycleForAll(ev.target.value); renderRoster(); });
+
 function renderRoster() {
+  syncCycleInput();
   const list = document.getElementById('roster-list');
   document.getElementById('roster-count').textContent = state.characters.length ? state.characters.length + ' loaded' : '';
   if (!state.characters.length) {
@@ -1212,6 +1227,7 @@ function wireCompactCard(container, idx) {
     el.addEventListener('change', () => {
       const key = el.dataset.key;
       const prevValue = c[key];
+      if (!state.headers.includes(key)) state.headers.push(key);   // a column the sheet did not have yet (Win condition) is added, so it exports
       c[key] = el.value;
       if (EQUIP_SLOT_KEYS.includes(key)) onEquipmentChanged(c, key, prevValue); // the bonuses move with the gear
       // Deferred one tick: the split view's two cards sit right next to each
@@ -1248,7 +1264,7 @@ function wireCompactCard(container, idx) {
       const newHP = Math.max(0, prevHP - 1);
       c['Current HP'] = String(newHP);
       const note = checkDefeatOrRevive(c, prevHP);
-      addLogEntry({ cls: 'dmg', atk: c['Name'], action: 'Poison tick', tgt: null, rollLine: '', resultLine: '−1 HP', note });
+      addLogEntry({ cls: 'dmg', atk: c['Name'], action: 'Poison tick', tgt: null, rollLine: '', resultLine: '-1 HP', note });
       renderDetail();
       renderRoster();
     });
@@ -1274,7 +1290,7 @@ function wireCompactCard(container, idx) {
       else if (has1) pick = bestiaryEntry.drop1;
       else if (has2) pick = bestiaryEntry.drop2;
       else pick = null;
-      resultEl.textContent = pick ? `→ ${pick}` : 'No drops on file.';
+      showDropResult(resultEl, pick);
     });
   }
 }
@@ -1367,6 +1383,15 @@ function renderSingleDetail(idx) {
       <div class="hp-bar-track"><div class="hp-bar-fill" id="hp-bar-fill" style="width:${hpPct}%;"></div></div>
     </div>
 
+    <div class="field-row">
+      <span class="k">Likes</span>
+      <input type="number" data-key="Likes" value="${escapeAttr(c['Likes'] ?? '')}">
+    </div>
+    <div class="field-row">
+      <span class="k">Win condition</span>
+      <select data-key="Win condition">${winConditionOptions(c['Win condition'])}</select>
+    </div>
+
     <div class="section-label">Bonuses</div>
     <div class="stat-grid">
       ${editableStat('Attack Bonus', 'Attack', 'attack')}
@@ -1434,6 +1459,7 @@ function renderSingleDetail(idx) {
     el.addEventListener('change', () => {
       const key = el.dataset.key;
       const prevValue = c[key];
+      if (!state.headers.includes(key)) state.headers.push(key);   // a column the sheet did not have yet (Win condition) is added, so it exports
       c[key] = el.value;
       if (EQUIP_SLOT_KEYS.includes(key)) {
         // The bonuses move with the gear; for armour this also applies or clears a forced status
@@ -1469,7 +1495,7 @@ function renderSingleDetail(idx) {
       const prevHP = num(c['Current HP']);
       const newHP = Math.max(0, prevHP - 1);
       c['Current HP'] = String(newHP);
-      const resultLine = '−1 HP';
+      const resultLine = '-1 HP';
       const note = checkDefeatOrRevive(c, prevHP);
       addLogEntry({
         cls: 'dmg',
@@ -1498,7 +1524,7 @@ function renderSingleDetail(idx) {
       else if (has1) pick = bestiaryEntry.drop1;
       else if (has2) pick = bestiaryEntry.drop2;
       else pick = null;
-      resultEl.textContent = pick ? `→ ${pick}` : 'No drops on file.';
+      showDropResult(resultEl, pick);
     });
   }
 
@@ -1711,6 +1737,12 @@ function applyTransform(a, attacker) {
 // Vampire and Zombie no longer spread through every attack: only their own bite (Vampire Bite, Zombie Bite) has the chance, through the
 // ability's Effect column (StatusVampire / StatusZombie), rolled by rollAbilityEffect like any other status chance.
 
+// A new line naming a status and what it does, taken from the Statuses sheet ("Frozen: -1 Speed Bonus."). Empty if the sheet has no such status.
+function statusEffectLine(statusName) {
+  const def = state.statuses.find(s => (s.name || '').trim().toLowerCase() === String(statusName).trim().toLowerCase());
+  return def && (def.description || '').trim() ? `\n${def.name.trim()}: ${def.description.trim()}` : '';
+}
+
 function rollAbilityEffect(a, attacker, target) {
   const effect = a.effect || '';
   const buffMatch = /^BuffAB(-?\d+)$/.exec(effect);
@@ -1729,7 +1761,7 @@ function rollAbilityEffect(a, attacker, target) {
   }
   if (confersStatus(a, statusName) || Math.random() < 0.5) {
     setStatus(target, statusName, true);
-    return `${target['Name']} is now afflicted with ${statusName}!`;
+    return `${target['Name']} is now afflicted with ${statusName}!` + statusEffectLine(statusName);
   }
   return `${statusName} attempt failed.`;
 }
@@ -1756,7 +1788,7 @@ function applyRetaliation(target, attacker) {
       notes.push(`${attacker['Name']} is immune to the retaliation status.`);
     } else {
       setStatus(attacker, eff.retaliateStatus, true);
-      notes.push(`${attacker['Name']} receives ${eff.retaliateStatus} from ${target['Name']}'s armour.`);
+      notes.push(`${attacker['Name']} receives ${eff.retaliateStatus} from ${target['Name']}'s armour.` + statusEffectLine(eff.retaliateStatus));
     }
   }
   return notes;
@@ -1764,6 +1796,15 @@ function applyRetaliation(target, attacker) {
 
 // Moves a character one tile: the new tile becomes Current location and the old one becomes Previous location. Returns false (and changes nothing)
 // when the move is off the map or the current location is not a tile.
+function winConditionOptions(current) {
+  const names = (typeof DEFAULT_WIN_CONDITIONS !== 'undefined' ? DEFAULT_WIN_CONDITIONS : []).map(w => w.name).filter(Boolean);
+  const cur = String(current == null ? '' : current).trim();
+  const known = names.some(n => n.toLowerCase() === cur.toLowerCase());
+  const options = [''].concat(names);
+  if (cur && !known) options.push(cur);   // whatever the sheet already says (an alias, say) stays selectable
+  return options.map(n => `<option value="${escapeAttr(n)}" ${n.toLowerCase() === cur.toLowerCase() ? 'selected' : ''}>${n === '' ? '(none)' : escapeHtml(n)}</option>`).join('');
+}
+
 function moveCharacter(c, direction) {
   const to = mapNeighbour(c['Current location'], direction);
   if (!to) return false;
@@ -1773,6 +1814,34 @@ function moveCharacter(c, direction) {
 }
 
 // A heal's roll can be more than there was room for: "+5 HP (2 healed)" says how much of it actually went on. Nothing is added when all of it did.
+// An item written up the way the cycle message's inventory shows it, ready to paste:
+//   [B]Name[/B] [SIZE=3](Type)[/SIZE] / effect / [I]description[/I] / "Gives the action [Action] - description (roll)"
+function itemSummaryBBCode(name) {
+  const item = findItem(name);
+  if (!item) return '';
+  let t = `[B]${item.name}[/B] [SIZE=3](${item.type})[/SIZE]\n[SIZE=3]${item.effect}[/SIZE]\n[SIZE=3][I]${item.description}[/I][/SIZE]`;
+  const row = item.action && item.action !== '-' ? state.actions.find(a => a.name.trim().toLowerCase() === item.action.trim().toLowerCase()) : null;
+  if (row) {
+    const n = String(row.rollNumber == null ? '' : row.rollNumber).trim(), lo = String(row.rollMin == null ? '' : row.rollMin).trim(), hi = String(row.rollMax == null ? '' : row.rollMax).trim();
+    const per = n.toLowerCase() === 'entitynum';
+    const ok = (per || (n !== '' && Number.isFinite(Number(n)))) && lo !== '' && hi !== '' && Number.isFinite(Number(lo)) && Number.isFinite(Number(hi)) && !(!per && Number(n) === 0 && Number(lo) === 0 && Number(hi) === 0);
+    const roll = ok ? ` (${per ? '1 per entity' : Number(n)} * ${Number(lo) === Number(hi) ? Number(lo) : (Number(lo) < 0 ? `(${Number(lo)} to ${Number(hi)})` : `(${Number(lo)}-${Number(hi)})`)})` : '';
+    const worn = ['weapon', 'armour', 'trinket'].includes(String(item.type).trim().toLowerCase());
+    t += `\n[SIZE=3]Gives the action [${row.name}]${worn ? ' when equipped' : ''}${row.description ? ' - ' + row.description : ''}${roll}[/SIZE]`;
+  }
+  return t;
+}
+// Shows a rolled drop, and under it the item's summary in a box with a Copy button (the summary is also copied straight away).
+function showDropResult(resultEl, pick) {
+  if (!pick) { resultEl.textContent = 'No drops on file.'; return; }
+  const summary = itemSummaryBBCode(pick);
+  resultEl.innerHTML = `-&gt; ${escapeHtml(pick)}` + (summary ? `<pre class="bbcode-preview show drop-summary">${escapeHtml(summary)}</pre><button type="button" class="btn small drop-copy">Copy item summary</button>` : ' (not in the Items sheet, so no summary)');
+  if (summary) {
+    copyText(summary);
+    resultEl.querySelector('.drop-copy').addEventListener('click', (ev) => { copyText(summary); ev.target.textContent = 'Copied!'; });
+  }
+}
+
 function healedSuffix(rolled, healed) { return healed === rolled ? '' : ` (${healed} healed)`; }
 
 function performAction(a, opts = {}) {
@@ -2030,7 +2099,7 @@ function performAction(a, opts = {}) {
       atk: attacker ? attacker['Name'] : 'Nobody',
       action: a.name,
       tgt: target ? target['Name'] : null,
-      rollLine: `1 × [${min}–${max}] → [${rolls[0]}]   (misfire: a negative roll heals instead of harming)`,
+      rollLine: `1 x [${min}-${max}] -> [${rolls[0]}]   (misfire: a negative roll heals instead of harming)`,
       resultLine: `+${finalHeal} HP` + healedSuffix(finalHeal, healedBy),
       inventoryLines: [misfireItemNote, misfireTransformNote],
       changeLines: [misfireChange],
@@ -2122,7 +2191,7 @@ function performAction(a, opts = {}) {
       const defeatNote = checkDefeatOrRevive(target, prevHP);
       if (defeatNote) changeNotes.push(defeatNote);
     }
-    resultLine = `−${total} HP`;
+    resultLine = `-${total} HP`;
     if (attacker && hasStatus(attacker, 'Vampire')) {
       const prevAtkHP = num(attacker['Current HP']);
       attacker['Current HP'] = String(clamp(prevAtkHP + 1, 0, effectiveMaxHP(attacker) || (prevAtkHP + 1)));
@@ -2154,13 +2223,13 @@ function performAction(a, opts = {}) {
         ? `+${atkBonus} ATK (armour ignored)`
         : punishArmour
           ? `+${atkBonus} ATK +${defBonus} DEF`
-          : `+${atkBonus} ATK −${defBonus} DEF`;
-      rollLines = rolls.map((die, i) => `#${i + 1}: ${min}–${max}${targetBurned ? ' +1 Burned' : ''} = ${die}   ${modText} → ${perHitValues[i]}`);
+          : `+${atkBonus} ATK -${defBonus} DEF`;
+      rollLines = rolls.map((die, i) => `#${i + 1}: ${min}-${max}${targetBurned ? ' +1 Burned' : ''} = ${die}   ${modText} -> ${perHitValues[i]}`);
     } else {
-      rollLine = `${count} × [${min}–${max}]${targetBurned ? ' +1 Burned' : ''} → [${rolls.join(', ')}] = ${rollSum}   ${isHeal ? '' : `(+${atkBonus} ATK ${punishArmour ? '+' : '−'}${defBonus} DEF)`}`;
+      rollLine = `${count} x [${min}-${max}]${targetBurned ? ' +1 Burned' : ''} -> [${rolls.join(', ')}] = ${rollSum}   ${isHeal ? '' : `(+${atkBonus} ATK ${punishArmour ? '+' : '-'}${defBonus} DEF)`}`;
     }
   } else {
-    rollLine = 'No dice — flat effect.';
+    rollLine = 'No dice , flat effect.';
   }
 
   addLogEntry({
@@ -2182,14 +2251,14 @@ function performAction(a, opts = {}) {
   renderActionDetail();
 }
 
-// Every ledger line is plain forum text: no em dashes, curly quotes or arrows (forumText, in data.js); empty lines are dropped. The kinds of line:
+// The wording the tool writes itself uses plain keyboard characters (no em dashes, arrows or curly quotes). Text that comes from the sheets (item names and
+// descriptions, action wording, messages) is passed through exactly as written. Empty lines are dropped. The kinds of line:
 //   title (bold: who does what), roll lines (small grey), result (bold, green heal / red damage), info lines (italic),
 //   inventoryLines (blue italic, each on its own line: an item used up, received or lost),
 //   changeLines (purple italic, each on its own line: a stat, status, HP or location change), note (italic: anything else)
-function cleanLines(lines) { return (lines || []).map(l => forumText(l).trim()).filter(Boolean); }
+function cleanLines(lines) { return (lines || []).flatMap(l => String(l == null ? '' : l).split('\n')).map(l => l.trim()).filter(Boolean); }   // a line with a break in it is two lines
 function addLogEntry(raw) {
   const entry = { ...raw };
-  ['atk', 'tgt', 'action', 'customTitle', 'rollLine', 'resultLine', 'note'].forEach(k => { if (typeof entry[k] === 'string') entry[k] = forumText(entry[k]); });
   if (entry.rollLines) entry.rollLines = cleanLines(entry.rollLines);
   entry.infoLines = cleanLines(entry.infoLines);
   entry.inventoryLines = cleanLines([...(entry.inventoryLines || []), entry.transform]);   // "transform" is the older name for an item received

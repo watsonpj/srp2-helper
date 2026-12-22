@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-21a'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-22a'; // srp2-build-stamp
 /* ============================================================
    SRP2 Cycle Messages — generates the pre-cycle status message
    each player would receive, in BBCode, ready to paste.
@@ -552,6 +552,17 @@ function describeCorpse(c) {
 const LOOT_DESCRIPTION = 'Take items of your choosing from a corpse.';
 // Actions that end your turn, last in the list, in this order (Move or Flee final). Add a name here (lower case) to treat another action the same way.
 const TURN_ENDING_ACTIONS = ['rest', 'return', 'teleport', 'soar', 'touch link', 'flee', 'move'];
+// Actions that are only offered to a player who is carrying a particular item (in the inventory or worn), even at the point of interest that offers them.
+// Each entry: action name (lower case) -> the items, any ONE of which is enough. Add a line to gate another action.
+const ACTION_NEEDS_ITEM = {
+  'place crown': ['Stone Crown'], 'place flame': ['Stone Flame'], 'place arrow': ['Stone Arrow'], 'place feather': ['Stone Feather'],
+  'light brazier': ['Mark of Wisdom', 'Mark of Dominion', 'Mark of Vigilance', 'Mark of Devotion'],
+};
+function playerHasAnyItem(player, names) {
+  const wanted = names.map(n => n.toLowerCase());
+  return ['Equipped weapon', 'Equipped armour', 'Equipped trinket', 'Inventory slot 1', 'Inventory slot 2', 'Inventory slot 3', 'Inventory slot 4', 'Inventory slot 5', 'Inventory slot 6']
+    .some(k => wanted.includes(String(player[k] == null ? '' : player[k]).trim().toLowerCase()));
+}
 const WRITE_MESSAGE_NAME = 'Write Message', WRITE_MESSAGE_DESCRIPTION = 'Leave a message at this location.';
 
 // ---------- Choosing a target ----------
@@ -627,8 +638,8 @@ function lookupWinCondition(player, notes) {
 // A backslash followed by n typed into any sheet text (a description, a region, a status, a win condition, an item...) means a line break: it is never
 // printed as "\n" but starts a new line. It is applied to the finished message, so it works wherever the text came from.
 function lineBreaks(text) { return String(text).replace(/\\n/g, '\n'); }
-// What leaves the generator: sheet "\n" become line breaks, and fancy punctuation (em dashes, curly quotes...) becomes plain (forumText, in data.js).
-function finishMessage(text) { return forumText(lineBreaks(text)); }
+// What leaves the generator: sheet "\n" become line breaks. Nothing else in the text is altered (sheet text is passed through as written).
+function finishMessage(text) { return lineBreaks(text); }
 function buildCycleMessage(player, notes, opts) {
   notes = notes || [];
   const part = (opts && opts.part) || 'all';
@@ -775,7 +786,8 @@ function buildCycleMessage(player, notes, opts) {
       if (worn) addAction(worn.name, worn.description, worn.roll, worn.row);
     });
     if (statusNames.includes('vampire')) biteOf('Vampire Bite');
-    if (poi && poi.action && poi.action.trim() && poi.action.trim() !== '-') { const poiRow = findActionRow(poi.action); addAction(poi.action.trim(), describePoiAction(poi.action, poi.actionDescription), formatRoll(poiRow), poiRow); }
+    const poiNeeds = poi && poi.action ? ACTION_NEEDS_ITEM[poi.action.trim().toLowerCase()] : null;
+    if (poi && poi.action && poi.action.trim() && poi.action.trim() !== '-' && (!poiNeeds || playerHasAnyItem(player, poiNeeds))) { const poiRow = findActionRow(poi.action); addAction(poi.action.trim(), describePoiAction(poi.action, poi.actionDescription), formatRoll(poiRow), poiRow); }
     for (let i = 1; i <= 6; i++) {
       const invAction = getGrantedAction(player[`Inventory slot ${i}`]);
       if (invAction && !isEquipmentItem(invAction.item)) addAction(invAction.name, invAction.description, invAction.roll, invAction.row);
@@ -790,6 +802,13 @@ function buildCycleMessage(player, notes, opts) {
       // "[Post]" is a tag on the forum, so this action is called Write Message. The name is fixed here; a sheet that still says "Post" is read for its description.
       const writeRow = findActionRow(WRITE_MESSAGE_NAME) || findActionRow('Post');
       addAction(WRITE_MESSAGE_NAME, writeRow && writeRow.description ? writeRow.description : WRITE_MESSAGE_DESCRIPTION, formatRoll(writeRow), writeRow);
+      // Talk (to a player: the Actions sheet's Talk whose Notes do not mention an NPC) when another living player who is not in the party is here
+      const playersToTalkTo = state.characters.some(c => c !== player && !partyRows.includes(c) && c['Current location'] === loc && !isKO(c) && !isEnemyRow(c));
+      if (playersToTalkTo) {
+        const talkRows = state.actions.filter(a => a.name.trim().toLowerCase() === 'talk');
+        const talkRow = talkRows.find(a => !/\bnpc\b/i.test(a.notes || '')) || talkRows[0] || null;
+        addAction('Talk', talkRow && talkRow.description ? talkRow.description : 'Speak aloud. All players at this location will be able to hear you.', formatRoll(talkRow), talkRow);
+      }
       // Loot needs a corpse here and nobody else alive (no other player, no enemy), so there is nothing to stop you taking your time.
       // It is not in the Actions sheet, so its wording is here; a point of interest that offers Loot already is listed instead of it.
       const someoneElseAlive = state.characters.some(c => c !== player && !partyRows.includes(c) && c['Current location'] === loc && !isKO(c));

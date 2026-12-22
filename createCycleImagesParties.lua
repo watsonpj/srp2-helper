@@ -350,7 +350,7 @@ local standingPointX, standingPointY = 16, 44
 local placement = {
     Player = { mode = "topLeft", nudge = {0, 0} },
     Enemy  = { mode = "feet", margin = 10, nudge = {0, 0} },
-    Corpse = { mode = "topLeft", nudge = {0, 0} },
+    Corpse = { mode = "topLeft", nudge = {0, 20} },   -- 20 lower than the players' point, so they lie on the ground
     Centre = { mode = "centre", nudge = {14, 22} },   -- ONLY the NPC / point of interest: the canvas's centre on the tile's centre, then 48 left and 25 up
 }
 local sizesSeen = {}                  -- for the summary at the end: kind -> "width x height" -> true
@@ -1330,6 +1330,8 @@ local function drawMemberPanels(newSprite, playerRow, memberIndex)
         image:close()
     end
     local itemsPath = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\items\\"
+    -- A blank cell in an item or equipment column counts as "None" (the combat tool writes None for an empty slot, but a hand-edited sheet may leave it blank)
+    local function itemName(value) local v = trimmed(value); return v == "" and "None" or v end
 
     -- Extended frames (members after the first): over the UI and the previous member, under this member's own contents
     if memberIndex > 1 then
@@ -1358,9 +1360,9 @@ local function drawMemberPanels(newSprite, playerRow, memberIndex)
     end
 
     -- Equipment
-    placeCel("Weapon", itemsPath .. playerRow["Equipped weapon"] .. ".png", 29, 202 + statusDY)
-    placeCel("Armour", itemsPath .. playerRow["Equipped armour"] .. ".png", 58, 202 + statusDY)
-    placeCel("Trinket", itemsPath .. playerRow["Equipped trinket"] .. ".png", 87, 202 + statusDY)
+    placeCel("Weapon", itemsPath .. itemName(playerRow["Equipped weapon"]) .. ".png", 29, 202 + statusDY)
+    placeCel("Armour", itemsPath .. itemName(playerRow["Equipped armour"]) .. ".png", 58, 202 + statusDY)
+    placeCel("Trinket", itemsPath .. itemName(playerRow["Equipped trinket"]) .. ".png", 87, 202 + statusDY)
 
     -- Status icons
     drawStatusSprites(placeCel, playerRow, statusDY)
@@ -1368,7 +1370,7 @@ local function drawMemberPanels(newSprite, playerRow, memberIndex)
     -- Items
     local itemPoints = { {385, 35}, {412, 35}, {439, 35}, {385, 62}, {412, 62}, {439, 62} }
     for slot, point in ipairs(itemPoints) do
-        placeCel("Item " .. slot, itemsPath .. playerRow["Inventory slot " .. slot] .. ".png", point[1], point[2] + inventoryDY)
+        placeCel("Item " .. slot, itemsPath .. itemName(playerRow["Inventory slot " .. slot]) .. ".png", point[1], point[2] + inventoryDY)
     end
 
     -- Likes: the icon, and the number on a layer of its own above the items
