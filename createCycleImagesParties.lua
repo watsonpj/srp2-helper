@@ -351,7 +351,7 @@ local placement = {
     Player = { mode = "topLeft", nudge = {0, 0} },
     Enemy  = { mode = "feet", margin = 10, nudge = {0, 0} },
     Corpse = { mode = "topLeft", nudge = {0, 0} },
-    Centre = { mode = "centre", nudge = {-48, -25} },   -- ONLY the NPC / point of interest: the canvas's centre on the tile's centre, then 48 left and 25 up
+    Centre = { mode = "centre", nudge = {14, 22} },   -- ONLY the NPC / point of interest: the canvas's centre on the tile's centre, then 48 left and 25 up
 }
 local sizesSeen = {}                  -- for the summary at the end: kind -> "width x height" -> true
 
@@ -635,7 +635,7 @@ end
 --------------------------------------------------------------------------------------------------------------------------------------------------
 
 -- Load the character sheet. Columns are looked up by header name, so their order in the sheet does not matter.
-local playerListFilename = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\SRP2 Test Form (Responses) - Character Sheets.csv"
+local playerListFilename = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\character-sheets-updated.csv"
 local playerData, err, sheetHeader = readSheet(playerListFilename)
 if not playerData then
     print(err)
@@ -1491,7 +1491,7 @@ for _, party in ipairs(parties) do
     drawTextOnLayer(uiLayer, "Cycle " .. currentCycle, 227, 9, "centre")   -- 5 further right than before, for the 9 x 9 minimap frame
 
     -- Location label
-    drawTextOnLayer(uiLayer, currentLocation, 38, 49, "centre")   -- 4 right and 6 down from before, for the 9 x 9 minimap frame
+    drawTextOnLayer(uiLayer, currentLocation, 38, 48, "centre")   -- 4 right and 6 down from before, for the 9 x 9 minimap frame
 
     --------------------------------------------------------------------------------------------------------------------------------
 
@@ -1531,7 +1531,8 @@ for _, party in ipairs(parties) do
     -- Mapping for coordinate positions (A1, B1, C1... up to the size of the map)
     -- Each step along a letter moves a node 4 right and 2 down; each step along a number moves it 4 left and 2 down. So any size of map follows
     -- from the first node (A1) and the size, and the nodes of an 8 x 8 map are exactly where they always were.
-    local function nodePosition(number, letter) return 36 - 4 * (number - 1) + 4 * (letter - 1), 8 + 2 * (number - 1) + 2 * (letter - 1) end
+    --local function nodePosition(number, letter) return 36 - 4 * (number - 1) + 4 * (letter - 1), 8 + 2 * (number - 1) + 2 * (letter - 1) end
+    local function nodePosition(number, letter) return 40 - 4 * (number - 1) + 4 * (letter - 1), 8 + 2 * (number - 1) + 2 * (letter - 1) end
 
     -- Every member's map is read, and a node is drawn as explored if ANY of them has explored it (players who join up share what they have
     -- found), once, on its own layer, row by row. For a single player this is just their own map, as it always was.
@@ -1614,11 +1615,16 @@ for _, party in ipairs(parties) do
     local cycleTag = rtrim(tostring(currentCycle or "")):gsub("^%s+", ""):gsub('[\\/:*?"<>|]', "-")
     if cycleTag ~= "" then cycleTag = " Cycle " .. cycleTag end
     local outputFilename = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\cycle images\\" .. party.fileName .. " " .. currentLocation .. cycleTag .. ".ase"
+    local outputFilenameResize = "C:\\Users\\Admin\\Pictures\\aseprite\\lua testing\\cycle images\\" .. party.fileName .. " " .. currentLocation .. cycleTag .. ".png"
     if drawPlacementMarkers then
         drawPlacementMarkerLayer(newSprite, parentGroup)
     end
 
     newSprite:saveAs(outputFilename)
+
+    local copy = Sprite(newSprite)
+    copy:resize(960, 480)
+    copy:saveCopyAs(outputFilenameResize)
 
     -- Close all cached images
     for _, imageData in pairs(imageCache) do
