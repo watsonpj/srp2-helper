@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['app.js'] = '2026-12-22a'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['app.js'] = '2026-12-28b'; // srp2-build-stamp
 /* ============================================================
    SRP2 Session Ledger — app logic
    All state lives in memory (no localStorage), everything runs
@@ -140,18 +140,20 @@ function findItem(name) {
 }
 
 function parseItemEffects(effectText) {
-  const out = { immunities: new Set(), immuneAll: false, forcedStatus: null, retaliateStatus: null, retaliateDamage: 0, doubleVsUndead: false };
+  const out = { immunities: new Set(), immuneAll: false, forcedStatus: null, retaliateStatus: null, retaliateDamage: 0, undeadBonus: 0 };
   const text = effectText || '';
   if (/grants immunity to all status effects/i.test(text)) out.immuneAll = true;
-  const immMatch = text.match(/grants immunity to the (\w+) status/i);
-  if (immMatch) out.immunities.add(immMatch[1]);
+  // "Grants immunity to the Frozen status." or "...to the Vampire and Zombie statuses."
+  const immMatch = text.match(/grants immunity to the ([\w ,]+?) status/i);
+  if (immMatch) immMatch[1].split(/\s*,\s*|\s+and\s+/i).map(n => n.trim()).filter(Boolean).forEach(n => out.immunities.add(n));
   const forceMatch = text.match(/forces (\w+) on the wearer/i);
   if (forceMatch) out.forcedStatus = forceMatch[1];
   const retStatusMatch = text.match(/attackers receive (\w+)/i);
   if (retStatusMatch) out.retaliateStatus = retStatusMatch[1];
   const retDmgMatch = text.match(/attackers take (\d+) damage/i);
   if (retDmgMatch) out.retaliateDamage = num(retDmgMatch[1], 0);
-  if (/doubles damage against the undead/i.test(text)) out.doubleVsUndead = true;
+  const undeadMatch = text.match(/adds (\d+) damage to attacks against the undead/i);   // Ferryman's Lantern: flat damage, not a multiplier
+  if (undeadMatch) out.undeadBonus = num(undeadMatch[1], 0);
   return out;
 }
 
@@ -388,7 +390,7 @@ function buildInspectLines(target) {
 // consulted here — weapon damage/transform already comes straight from the
 // selected action's own columns).
 function getEquippedEffects(character) {
-  const combined = { immunities: new Set(), immuneAll: false, forcedStatus: null, retaliateStatus: null, retaliateDamage: 0, doubleVsUndead: false };
+  const combined = { immunities: new Set(), immuneAll: false, forcedStatus: null, retaliateStatus: null, retaliateDamage: 0, undeadBonus: 0 };
   if (!character) return combined;
   [character['Equipped armour'], character['Equipped trinket']].forEach(name => {
     const item = findItem(name);
@@ -399,7 +401,7 @@ function getEquippedEffects(character) {
     if (eff.forcedStatus) combined.forcedStatus = eff.forcedStatus;
     if (eff.retaliateStatus) combined.retaliateStatus = eff.retaliateStatus;
     if (eff.retaliateDamage) combined.retaliateDamage += eff.retaliateDamage;
-    if (eff.doubleVsUndead) combined.doubleVsUndead = true;
+    combined.undeadBonus += eff.undeadBonus;
   });
   return combined;
 }
@@ -498,8 +500,14 @@ function syncForcedStatus(character, previousArmourName) {
 function resolveCureTargets(action) {
   const item = findSourceItemForAction(action.name);
   if (item) {
-    const single = /cures user of (\w+) status/i.exec(item.effect || '');
-    if (single) return [single[1]];
+    // "Cures the Burned status.", "Cures Poison status.", "Cures the Parasite and Zombie statuses." (or "Cures all statuses." which names none)
+    const some = /cures (?:user of |the )?([\w ,]+?) status/i.exec(item.effect || '');
+    if (some && !/^all$/i.test(some[1].trim())) {
+      const named = some[1].split(/\s*,\s*|\s+and\s+/i).map(n => n.trim()).filter(Boolean);
+      const tracked = getTrackedStatusNames();
+      const found = named.map(n => tracked.find(t => t.toLowerCase() === n.toLowerCase())).filter(Boolean);
+      if (found.length) return found;
+    }
   }
   return getTrackedStatusNames();
 }
@@ -638,8 +646,9 @@ document.getElementById('toggle-bestiary-btn').addEventListener('click', () => {
 // the action for you, just tells you which one to use.
 document.getElementById('randomize-ability-btn').addEventListener('click', () => {
   const attacker = state.characters[state.attackerIdx];
-  if (!attacker || !attacker.__mob || attacker.__abilities.length < 2) return;
-  const pick = attacker.__abilities[Math.floor(Math.random() * attacker.__abilities.length)];
+  if (!attacker || !attacker.__mob || getMobAbilityNames(attacker).length < 2) return;
+  const abilities = getMobAbilityNames(attacker);
+  const pick = abilities[Math.floor(Math.random() * abilities.length)];
   document.getElementById('ability-randomizer-result').textContent = `-> ${pick}`;
 });
 
@@ -1015,8 +1024,23 @@ function setCycleForAll(value) {
 }
 document.getElementById('cycle-input').addEventListener('change', (ev) => { setCycleForAll(ev.target.value); renderRoster(); });
 
+// Swaps who is attacking and who is the target. Only meaningful with both chosen; the actions on offer belong to the attacker, so the choice is cleared.
+function swapAttackerTarget() {
+  if (state.attackerIdx === null || state.attackerIdx === undefined || state.targetIdx === null || state.targetIdx === undefined) return false;
+  [state.attackerIdx, state.targetIdx] = [state.targetIdx, state.attackerIdx];
+  state.selectedActionId = null;
+  state.detailIdx = null;
+  return true;
+}
+function updateSwapButton() {
+  const btn = document.getElementById('swap-btn');
+  if (btn) btn.disabled = !(state.attackerIdx !== null && state.attackerIdx !== undefined && state.targetIdx !== null && state.targetIdx !== undefined);
+}
+document.getElementById('swap-btn').addEventListener('click', () => { if (swapAttackerTarget()) { renderRoster(); renderDetail(); renderActionList(); renderActionDetail(); } });
+
 function renderRoster() {
   syncCycleInput();
+  updateSwapButton();
   const list = document.getElementById('roster-list');
   document.getElementById('roster-count').textContent = state.characters.length ? state.characters.length + ' loaded' : '';
   if (!state.characters.length) {
@@ -1264,7 +1288,7 @@ function wireCompactCard(container, idx) {
       const newHP = Math.max(0, prevHP - 1);
       c['Current HP'] = String(newHP);
       const note = checkDefeatOrRevive(c, prevHP);
-      addLogEntry({ cls: 'dmg', atk: c['Name'], action: 'Poison tick', tgt: null, rollLine: '', resultLine: '-1 HP', note });
+      addLogEntry({ cls: 'dmg', atk: c['Name'], action: 'Poison tick', tgt: null, rollLine: '', resultLine: '-1 HP' + hpOnly(c), note });
       renderDetail();
       renderRoster();
     });
@@ -1495,7 +1519,7 @@ function renderSingleDetail(idx) {
       const prevHP = num(c['Current HP']);
       const newHP = Math.max(0, prevHP - 1);
       c['Current HP'] = String(newHP);
-      const resultLine = '-1 HP';
+      const resultLine = '-1 HP' + hpOnly(c);
       const note = checkDefeatOrRevive(c, prevHP);
       addLogEntry({
         cls: 'dmg',
@@ -1538,6 +1562,15 @@ function renderSingleDetail(idx) {
 }
 
 // ---------- Actions rendering ----------
+// What a monster can do right now: its two abilities from the bestiary, changed by its statuses exactly as a player's actions are. A Zombie can only
+// use Zombie Bite (its other abilities are replaced); a Vampire keeps its abilities and ADDS Vampire Bite.
+function getMobAbilityNames(c) {
+  const base = (c.__abilities || []).slice();
+  if (hasStatus(c, 'Zombie')) return ['Zombie Bite'];
+  if (hasStatus(c, 'Vampire') && !base.some(n => n.trim().toLowerCase() === 'vampire bite')) base.push('Vampire Bite');
+  return base;
+}
+
 function attackerIsMob() {
   const attacker = state.characters[state.attackerIdx];
   return !!(attacker && attacker.__mob);
@@ -1583,13 +1616,13 @@ function renderActionList() {
   };
 
   if (attacker && attacker.__mob) {
-    const abilityNames = attacker.__abilities.map(n => n.toLowerCase());
+    const abilityNames = getMobAbilityNames(attacker).map(n => n.toLowerCase());
     const filtered = state.actions.filter(a => abilityNames.includes(a.name.toLowerCase()));
     document.getElementById('actions-count').textContent = `${attacker['Name']}'s abilities`;
     if (state.selectedActionId !== null && !filtered.some(a => a.id === state.selectedActionId)) state.selectedActionId = null;
 
     const randomizer = document.getElementById('ability-randomizer');
-    if (attacker.__abilities.length >= 2) {
+    if (abilityNames.length >= 2) {
       randomizer.style.display = 'flex';
       document.getElementById('ability-randomizer-result').textContent = '';
     } else {
@@ -1842,7 +1875,14 @@ function showDropResult(resultEl, pick) {
   }
 }
 
-function healedSuffix(rolled, healed) { return healed === rolled ? '' : ` (${healed} healed)`; }
+function healedSuffix(rolled, healed, character) {
+  const now = character ? hpNow(character) : '';
+  const bits = [healed === rolled ? '' : `${healed} healed`, now].filter(Boolean);
+  return bits.length ? ` (${bits.join(', ')})` : '';
+}
+// "now 8/10": the character's HP after the change, for the result line of anything that changes it
+function hpNow(character) { return character ? `now ${num(character['Current HP'])}/${effectiveMaxHP(character) || num(character['Max HP'])}` : ''; }
+function hpOnly(character) { return character ? ` (${hpNow(character)})` : ''; }
 
 function performAction(a, opts = {}) {
   state.turn += 1;
@@ -2061,9 +2101,11 @@ function performAction(a, opts = {}) {
   }
 
   // roll dice — a Burned target takes +1 on every individual die, not just once on the total
-  const rolls = [];
+  const rolls = [];       // each die with a Burned target's +1 included (what the damage is worked out from)
+  const rawRolls = [];    // each die as rolled, for the log
   for (let i = 0; i < Math.max(count, 0); i++) {
     let die = rollDie(min, max);
+    rawRolls.push(die);
     if (targetBurned) die += 1;
     rolls.push(die);
   }
@@ -2099,8 +2141,8 @@ function performAction(a, opts = {}) {
       atk: attacker ? attacker['Name'] : 'Nobody',
       action: a.name,
       tgt: target ? target['Name'] : null,
-      rollLine: `1 x [${min}-${max}] -> [${rolls[0]}]   (misfire: a negative roll heals instead of harming)`,
-      resultLine: `+${finalHeal} HP` + healedSuffix(finalHeal, healedBy),
+      rollLine: `[${min}-${max}] -> [${rawRolls[0]}]   (misfire: a negative roll heals instead of harming = ${finalHeal})`,
+      resultLine: `+${finalHeal} HP` + healedSuffix(finalHeal, healedBy, target),
       inventoryLines: [misfireItemNote, misfireTransformNote],
       changeLines: [misfireChange],
       note: healNote,
@@ -2118,6 +2160,8 @@ function performAction(a, opts = {}) {
   let total;
   let armourNote = '';
   let undeadNote = '';
+  const extraMods = [];    // what is added to the total after the hits (Lantern, Charged), shown on its own line
+  let hitBase = null;      // each hit's value after Attack and Defence, before those extras
   let perHitValues = null; // only populated for multi-hit damage actions, drives the multi-line display
   if (isHeal) {
     total = Math.max(0, rollSum); // heals don't apply attack/defence bonuses
@@ -2127,17 +2171,19 @@ function performAction(a, opts = {}) {
     // together, so a hit that doesn't clear the target's Defence Bonus
     // contributes nothing, rather than being propped up by a harder-hitting
     // hit elsewhere in the same attack.
+    const lanternPerHit = (getEquippedEffects(attacker).undeadBonus && isUndead(target) && count > 0) ? getEquippedEffects(attacker).undeadBonus : 0;
     const perHit = (die) => {
       let v;
       if (ignoreArmour) v = die + atkBonus;
       else if (punishArmour) v = die + atkBonus + defBonus;
       else v = die + atkBonus - defBonus;
-      return Math.max(0, v);
+      return Math.max(0, v) + lanternPerHit;   // Ferryman's Lantern adds its damage to every hit, on top of Attack and Defence
     };
     if (ignoreArmour) armourNote = 'Armour ignored.';
     else if (punishArmour) armourNote = "Target's Defence Bonus added to damage instead of reducing it.";
 
-    if (rolls.length > 1) perHitValues = rolls.map(perHit);
+    hitBase = rolls.map(perHit);
+    if (rolls.length > 1) perHitValues = hitBase;
     // No dice means no attack roll, so no damage. (This used to evaluate perHit(0), which
     // turned the attacker's Attack Bonus into free damage: a Howl from an Attack Bonus 6 Dire
     // Wolf would hit its target for 6. It only showed up once Attack Bonus could snowball.)
@@ -2146,10 +2192,8 @@ function performAction(a, opts = {}) {
       : perHit(rolls[0]);
 
     const atkEffects = getEquippedEffects(attacker);
-    if (atkEffects.doubleVsUndead && isUndead(target)) {
-      total *= 2;
-      undeadNote = `${target['Name']} is undead, so Ferryman's Lantern doubles the damage.`;
-    }
+    if (lanternPerHit) undeadNote = `${target['Name']} is undead, so Ferryman's Lantern adds ${lanternPerHit} damage to each hit.`;
+    if (outgoingBonus) extraMods.push(`+${outgoingBonus} Charged`);
     total += outgoingBonus;
   }
 
@@ -2180,7 +2224,7 @@ function performAction(a, opts = {}) {
       setStatus(attacker, 'Poison', false);
       changeNotes.push(`${attacker['Name']}'s Poison clears after resting.`);
     }
-    resultLine = `+${total} HP` + healedSuffix(total, healedBy);
+    resultLine = `+${total} HP` + healedSuffix(total, healedBy, target);
     note = healNegatedNote;
   } else {
     cls = 'dmg';
@@ -2191,7 +2235,7 @@ function performAction(a, opts = {}) {
       const defeatNote = checkDefeatOrRevive(target, prevHP);
       if (defeatNote) changeNotes.push(defeatNote);
     }
-    resultLine = `-${total} HP`;
+    resultLine = `-${total} HP` + hpOnly(target);
     if (attacker && hasStatus(attacker, 'Vampire')) {
       const prevAtkHP = num(attacker['Current HP']);
       attacker['Current HP'] = String(clamp(prevAtkHP + 1, 0, effectiveMaxHP(attacker) || (prevAtkHP + 1)));
@@ -2212,24 +2256,24 @@ function performAction(a, opts = {}) {
   const transformNote = applyTransform(a, attacker);
   const itemNote = consumeOrBreakSourceItem(a, attacker);
 
-  // Multi-hit damage actions get one line per hit, each showing that hit's own
-  // roll and the modifiers applied to it — single-hit and heal actions keep
-  // the existing combined one-liner, since there's nothing per-hit to show.
+  // The roll lines all read the same way: what was rolled is in [square brackets] (the range, then the die), what is done to it is in (round brackets)
+  // (the modifiers, then = the modified value), and the final result is the bold line under them, in neither.
+  //   [1-3] -> [2]   (+1 ATK, -1 DEF = 2)         one line per roll; a multi-hit action numbers them #1, #2...
   let rollLine = '';
   let rollLines = null;
+  const lanternHit = (!isHeal && count > 0 && getEquippedEffects(attacker).undeadBonus && isUndead(target)) ? getEquippedEffects(attacker).undeadBonus : 0;
   if (count > 0) {
-    if (perHitValues) {
-      const modText = ignoreArmour
-        ? `+${atkBonus} ATK (armour ignored)`
-        : punishArmour
-          ? `+${atkBonus} ATK +${defBonus} DEF`
-          : `+${atkBonus} ATK -${defBonus} DEF`;
-      rollLines = rolls.map((die, i) => `#${i + 1}: ${min}-${max}${targetBurned ? ' +1 Burned' : ''} = ${die}   ${modText} -> ${perHitValues[i]}`);
+    const rangeText = `[${min}-${max}]`;
+    if (!isHeal) {
+      const mods = [targetBurned ? '+1 Burned' : null, lanternHit ? `+${lanternHit} Lantern` : null, ignoreArmour ? `+${atkBonus} ATK, armour ignored` : punishArmour ? `+${atkBonus} ATK, +${defBonus} DEF` : `+${atkBonus} ATK, -${defBonus} DEF`].filter(Boolean).join(', ');
+      const hitLines = rawRolls.map((die, i) => `${rawRolls.length > 1 ? `#${i + 1} ` : ''}${rangeText} -> [${die}]   (${mods} = ${hitBase[i]})`);
+      if (extraMods.length) hitLines.push(`Added to the total: (${rawRolls.length > 1 ? 'hits ' : 'hit '}${hitBase.reduce((x, y) => x + y, 0)}, ${extraMods.join(', ')} = ${total})`);
+      if (hitLines.length === 1) rollLine = hitLines[0]; else rollLines = hitLines;
     } else {
-      rollLine = `${count} x [${min}-${max}]${targetBurned ? ' +1 Burned' : ''} -> [${rolls.join(', ')}] = ${rollSum}   ${isHeal ? '' : `(+${atkBonus} ATK ${punishArmour ? '+' : '-'}${defBonus} DEF)`}`;
+      const many = rawRolls.length > 1;
+      const mods = targetBurned ? `+1 Burned${many ? ' each' : ''}` : '';
+      rollLine = `${many ? rawRolls.length + ' x ' : ''}${rangeText} -> [${rawRolls.join(', ')}]` + (many || targetBurned ? `   (${[mods, ].filter(Boolean).join('')}${mods && many ? ', ' : ''}${many ? 'total ' : ''}= ${rollSum})`.replace('(= ', '(= ') : '');
     }
-  } else {
-    rollLine = 'No dice , flat effect.';
   }
 
   addLogEntry({

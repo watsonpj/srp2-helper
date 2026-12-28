@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-22a'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-28b'; // srp2-build-stamp
 /* ============================================================
    SRP2 Cycle Messages — generates the pre-cycle status message
    each player would receive, in BBCode, ready to paste.
@@ -498,6 +498,7 @@ function poiAllowedFor(row, poi) {
   return lim.includes(poiDisplayName(poi).toLowerCase()) && String(poi.action || '').trim().toLowerCase() === String(row.name || '').trim().toLowerCase();
 }
 function actionTriggerMet(row, player, poi) {
+  if (isAttackRow(row) && canHealRow(row)) return true;   // an attack that can heal (Cursed Magick) can always be aimed at yourself, so it never waits for someone else to be here
   const kinds = getTriggerKinds(row);
   if (!kinds.length) return true;
   if (kinds.some(k => !TRIGGER_KINDS.includes(k) && !isPoiName(k))) return true;
@@ -556,6 +557,7 @@ const TURN_ENDING_ACTIONS = ['rest', 'return', 'teleport', 'soar', 'touch link',
 // Each entry: action name (lower case) -> the items, any ONE of which is enough. Add a line to gate another action.
 const ACTION_NEEDS_ITEM = {
   'place crown': ['Stone Crown'], 'place flame': ['Stone Flame'], 'place arrow': ['Stone Arrow'], 'place feather': ['Stone Feather'],
+  'plant seed': ['Fruit Seed'],
   'light brazier': ['Mark of Wisdom', 'Mark of Dominion', 'Mark of Vigilance', 'Mark of Devotion'],
 };
 function playerHasAnyItem(player, names) {
@@ -563,13 +565,18 @@ function playerHasAnyItem(player, names) {
   return ['Equipped weapon', 'Equipped armour', 'Equipped trinket', 'Inventory slot 1', 'Inventory slot 2', 'Inventory slot 3', 'Inventory slot 4', 'Inventory slot 5', 'Inventory slot 6']
     .some(k => wanted.includes(String(player[k] == null ? '' : player[k]).trim().toLowerCase()));
 }
-const WRITE_MESSAGE_NAME = 'Write Message', WRITE_MESSAGE_DESCRIPTION = 'Leave a message at this location.';
+const WRITE_MESSAGE_NAME = 'Post Message', WRITE_MESSAGE_DESCRIPTION = 'Leave a message at this location.';
 
 // ---------- Choosing a target ----------
 // An action takes a target when its description speaks of one. The Actions sheet is written that way: every attack, Heal, Cure, Sacrifice,
 // Echo, Inspect, Pickpocket and Impersonate say "target"; Rest, Talk, Shop, Revive, the consumables and the area attacks (which hit
 // everyone) do not. The wording is therefore the switch: a new action only gets the prompt if its description says "target".
 function actionNeedsTarget(description) { return /\btargets?\b/i.test(description || ''); }
+// A consumable's "Use ..." action (heal, cure, or conferring a status) can be used on anyone here, the user included, whatever its description says.
+function isItemUseRow(row) {
+  if (!row || !/^use\s/i.test(String(row.name || '').trim())) return false;
+  return /^(healrange|statusclear)$/i.test(String(row.type || '').trim()) || /^status/i.test(String(row.effect || '').trim());
+}
 
 // An attack is any action of a Damage type. You are not a target of your own attack, with one exception: an action whose damage roll can go
 // below zero can heal as well as hurt (Cursed Magick), so aiming it at yourself is a real choice. Heals, status clears and the miscellaneous
@@ -764,7 +771,7 @@ function buildCycleMessage(player, notes, opts) {
     // An action that needs a choice is followed by it, in italics on the next line: a direction for Move and Flee, or a target, naming
     // everyone who can be picked, for an action whose description speaks of one
     if (prompt) block += `[I]${prompt}[/I]\n`;
-    else if (targets.length && actionNeedsTarget(description)) block += `[I]Select a target: ${targets.join(', ')}[/I]\n`;
+    else if (targets.length && (actionNeedsTarget(description) || isItemUseRow(row))) block += `[I]Select a target: ${targets.join(', ')}[/I]\n`;
     actionBlocks.push({ name, block });
   };
   const flushActions = () => {
@@ -799,15 +806,20 @@ function buildCycleMessage(player, notes, opts) {
   if (!isKO(player)) {
     if (!enemiesHere.length && !isZombie) {
       ['Manage Inventory', 'Rest'].forEach(standard => { const row = findActionRow(standard); addAction(standard, row ? row.description : '', formatRoll(row), row); });
-      // "[Post]" is a tag on the forum, so this action is called Write Message. The name is fixed here; a sheet that still says "Post" is read for its description.
-      const writeRow = findActionRow(WRITE_MESSAGE_NAME) || findActionRow('Post');
-      addAction(WRITE_MESSAGE_NAME, writeRow && writeRow.description ? writeRow.description : WRITE_MESSAGE_DESCRIPTION, formatRoll(writeRow), writeRow);
+      // "[Post]" is a tag on the forum, so the action cannot be called just Post. Its name is whatever the Actions sheet calls it (Post Message now);
+      // with none in the sheet it is called Post Message, and the description falls back to a fixed one.
+      const writeRow = findActionRow('Post Message') || findActionRow('Write Message') || findActionRow('Post');
+      addAction(writeRow && writeRow.name.trim() && writeRow.name.trim().toLowerCase() !== 'post' ? writeRow.name.trim() : WRITE_MESSAGE_NAME, writeRow && writeRow.description ? writeRow.description : WRITE_MESSAGE_DESCRIPTION, formatRoll(writeRow), writeRow);
       // Talk (to a player: the Actions sheet's Talk whose Notes do not mention an NPC) when another living player who is not in the party is here
       const playersToTalkTo = state.characters.some(c => c !== player && !partyRows.includes(c) && c['Current location'] === loc && !isKO(c) && !isEnemyRow(c));
       if (playersToTalkTo) {
         const talkRows = state.actions.filter(a => a.name.trim().toLowerCase() === 'talk');
         const talkRow = talkRows.find(a => !/\bnpc\b/i.test(a.notes || '')) || talkRows[0] || null;
-        addAction('Talk', talkRow && talkRow.description ? talkRow.description : 'Speak aloud. All players at this location will be able to hear you.', formatRoll(talkRow), talkRow);
+        const playerTalk = talkRow && talkRow.description ? talkRow.description : 'Speak aloud. All players at this location will be able to hear you.';
+        const npcTalk = actionBlocks.find(b => b.name === 'Talk');
+        // A point of interest that can be talked to has already added its own Talk: both are one [Talk], saying what each does, rather than two with the same name
+        if (npcTalk) npcTalk.block = npcTalk.block.replace(/^\[Talk\](?: - )?/, `[Talk] - ${playerTalk} `);
+        else addAction('Talk', playerTalk, formatRoll(talkRow), talkRow);
       }
       // Loot needs a corpse here and nobody else alive (no other player, no enemy), so there is nothing to stop you taking your time.
       // It is not in the Actions sheet, so its wording is here; a point of interest that offers Loot already is listed instead of it.
