@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-28b'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['cycle-messages.js'] = '2026-12-29a'; // srp2-build-stamp
 /* ============================================================
    SRP2 Cycle Messages — generates the pre-cycle status message
    each player would receive, in BBCode, ready to paste.
@@ -97,11 +97,15 @@ function num(v, fallback = 0) {
   return isNaN(n) ? fallback : n;
 }
 
+// Names compare without caring about case, runs of spaces, non-breaking or zero-width characters, or curly against straight quotes
+function normaliseItemName(name) {
+  return String(name == null ? '' : name).replace(/[\u200b\u200c\u200d\ufeff]/g, '').replace(/[\u00a0\s]+/g, ' ').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').trim().toLowerCase();
+}
 function findItem(name) {
   if (!name) return null;
-  const n = name.trim().toLowerCase();
+  const n = normaliseItemName(name);
   if (!n || n === 'none' || n === '-') return null;
-  return state.items.find(it => (it.name || '').trim().toLowerCase() === n) || null;
+  return state.items.find(it => normaliseItemName(it.name) === n) || null;
 }
 
 // ---------- Region / POI resolution from a location's tile grid ----------

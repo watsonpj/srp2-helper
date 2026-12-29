@@ -1,4 +1,4 @@
-window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['app.js'] = '2026-12-28b'; // srp2-build-stamp
+window.SRP2_BUILDS = window.SRP2_BUILDS || {}; window.SRP2_BUILDS['app.js'] = '2026-12-29a'; // srp2-build-stamp
 /* ============================================================
    SRP2 Session Ledger — app logic
    All state lives in memory (no localStorage), everything runs
@@ -132,11 +132,15 @@ function clamp(n, min, max) {
 // chances, stat-bonus items) is intentionally left alone — this tool has no
 // concept of a "cycle" tick, and stat bonuses are assumed to already be baked
 // into the Attack/Defence/Speed Bonus fields on the character sheet.
+// Names compare without caring about case, runs of spaces, non-breaking or zero-width characters, or curly against straight quotes
+function normaliseItemName(name) {
+  return String(name == null ? '' : name).replace(/[\u200b\u200c\u200d\ufeff]/g, '').replace(/[\u00a0\s]+/g, ' ').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').trim().toLowerCase();
+}
 function findItem(name) {
   if (!name) return null;
-  const n = name.trim().toLowerCase();
+  const n = normaliseItemName(name);
   if (!n || n === 'none' || n === '-') return null;
-  return state.items.find(it => (it.name || '').trim().toLowerCase() === n) || null;
+  return state.items.find(it => normaliseItemName(it.name) === n) || null;
 }
 
 function parseItemEffects(effectText) {
@@ -1792,6 +1796,7 @@ function rollAbilityEffect(a, attacker, target) {
   if (isImmuneTo(target, statusName)) {
     return `${target['Name']} is immune to ${statusName}, so there is no effect.`;
   }
+  if (hasStatus(target, statusName)) return '';   // already has it: nothing new to report (and no chance roll)
   if (confersStatus(a, statusName) || Math.random() < 0.5) {
     setStatus(target, statusName, true);
     return `${target['Name']} is now afflicted with ${statusName}!` + statusEffectLine(statusName);
@@ -1819,7 +1824,7 @@ function applyRetaliation(target, attacker) {
   if (eff.retaliateStatus && !attackerDefeated) {
     if (isImmuneTo(attacker, eff.retaliateStatus)) {
       notes.push(`${attacker['Name']} is immune to the retaliation status.`);
-    } else {
+    } else if (!hasStatus(attacker, eff.retaliateStatus)) {   // already has it: not reported again
       setStatus(attacker, eff.retaliateStatus, true);
       notes.push(`${attacker['Name']} receives ${eff.retaliateStatus} from ${target['Name']}'s armour.` + statusEffectLine(eff.retaliateStatus));
     }
@@ -1877,12 +1882,14 @@ function showDropResult(resultEl, pick) {
 
 function healedSuffix(rolled, healed, character) {
   const now = character ? hpNow(character) : '';
-  const bits = [healed === rolled ? '' : `${healed} healed`, now].filter(Boolean);
+  const bits = [healed === rolled || isEnemyCharacter(character) ? '' : `${healed} healed`, now].filter(Boolean);
   return bits.length ? ` (${bits.join(', ')})` : '';
 }
 // "now 8/10": the character's HP after the change, for the result line of anything that changes it
-function hpNow(character) { return character ? `now ${num(character['Current HP'])}/${effectiveMaxHP(character) || num(character['Max HP'])}` : ''; }
-function hpOnly(character) { return character ? ` (${hpNow(character)})` : ''; }
+function hpNow(character) { return character && !isEnemyCharacter(character) ? `now ${num(character['Current HP'])}/${effectiveMaxHP(character) || num(character['Max HP'])}` : ''; }
+// Enemies' maximum HP is not something the players are told, so only players get an HP summary (or an amount healed, which would give it away)
+function isEnemyCharacter(c) { return !!c && (String(c['Entity Type'] || '').trim().toLowerCase() === 'enemy' || !!c.__mob); }
+function hpOnly(character) { const now = hpNow(character); return now ? ` (${now})` : ''; }
 
 function performAction(a, opts = {}) {
   state.turn += 1;
@@ -2141,7 +2148,7 @@ function performAction(a, opts = {}) {
       atk: attacker ? attacker['Name'] : 'Nobody',
       action: a.name,
       tgt: target ? target['Name'] : null,
-      rollLine: `[${min}-${max}] -> [${rawRolls[0]}]   (misfire: a negative roll heals instead of harming = ${finalHeal})`,
+      rollLine: `[${min}-${max}] -> [${rawRolls[0]}]   (misfire: a negative roll heals instead of harming) = ${finalHeal}`,
       resultLine: `+${finalHeal} HP` + healedSuffix(finalHeal, healedBy, target),
       inventoryLines: [misfireItemNote, misfireTransformNote],
       changeLines: [misfireChange],
@@ -2266,13 +2273,13 @@ function performAction(a, opts = {}) {
     const rangeText = `[${min}-${max}]`;
     if (!isHeal) {
       const mods = [targetBurned ? '+1 Burned' : null, lanternHit ? `+${lanternHit} Lantern` : null, ignoreArmour ? `+${atkBonus} ATK, armour ignored` : punishArmour ? `+${atkBonus} ATK, +${defBonus} DEF` : `+${atkBonus} ATK, -${defBonus} DEF`].filter(Boolean).join(', ');
-      const hitLines = rawRolls.map((die, i) => `${rawRolls.length > 1 ? `#${i + 1} ` : ''}${rangeText} -> [${die}]   (${mods} = ${hitBase[i]})`);
-      if (extraMods.length) hitLines.push(`Added to the total: (${rawRolls.length > 1 ? 'hits ' : 'hit '}${hitBase.reduce((x, y) => x + y, 0)}, ${extraMods.join(', ')} = ${total})`);
+      const hitLines = rawRolls.map((die, i) => `${rawRolls.length > 1 ? `#${i + 1} ` : ''}${rangeText} -> [${die}]   (${mods}) = ${hitBase[i]}`);
+      if (extraMods.length) hitLines.push(`Added to the total: (${rawRolls.length > 1 ? 'hits ' : 'hit '}${hitBase.reduce((x, y) => x + y, 0)}, ${extraMods.join(', ')}) = ${total}`);
       if (hitLines.length === 1) rollLine = hitLines[0]; else rollLines = hitLines;
     } else {
       const many = rawRolls.length > 1;
       const mods = targetBurned ? `+1 Burned${many ? ' each' : ''}` : '';
-      rollLine = `${many ? rawRolls.length + ' x ' : ''}${rangeText} -> [${rawRolls.join(', ')}]` + (many || targetBurned ? `   (${[mods, ].filter(Boolean).join('')}${mods && many ? ', ' : ''}${many ? 'total ' : ''}= ${rollSum})`.replace('(= ', '(= ') : '');
+      rollLine = `${many ? rawRolls.length + ' x ' : ''}${rangeText} -> [${rawRolls.join(', ')}]` + (many || targetBurned ? `   (${targetBurned ? '+1 Burned' + (many ? ' each' : '') : 'total'}) = ${rollSum}` : '');
     }
   }
 
